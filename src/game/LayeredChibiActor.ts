@@ -585,6 +585,8 @@ export function createLayeredChibiActor(
   }
 
   const camPos = new THREE.Vector3();
+  let lastPoseKey = '';
+  let lastCompositeMs = 0;
 
   return {
     group,
@@ -594,7 +596,15 @@ export function createLayeredChibiActor(
       if (!visible) return;
 
       const atlas = getCachedLayeredAtlas();
-      if (atlas) {
+      // Re-compositing a 512x512 canvas every frame per actor is the most expensive part
+      // of drawing players. Redraw immediately when the pose/look changes, otherwise cap
+      // idle redraws at ~30fps (cape/gait animation is smooth well below that).
+      const nowMs = performance.now();
+      const poseKey = `${direction}|${player.animState}|${player.attackCombo}|${appearance.armorId}|${appearance.weaponId}|${appearance.hairTone}|${appearance.eyeTone}|${atlas ? 1 : 0}`;
+      const needsComposite = poseKey !== lastPoseKey || nowMs - lastCompositeMs >= 33;
+      if (atlas && needsComposite) {
+        lastPoseKey = poseKey;
+        lastCompositeMs = nowMs;
         const attackProgress =
           player.animState === 'attack'
             ? Math.min(1, Math.max(0, 1 - player.attackTimer / Math.max(0.01, player.attackDuration)))

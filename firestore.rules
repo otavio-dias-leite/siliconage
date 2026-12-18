@@ -444,7 +444,8 @@ service cloud.firestore {
     }
 
     match /world_presence/{playerId} {
-      allow get: if isSignedIn() && resource.data.uid == request.auth.uid;
+      // `resource == null` lets the slot-lease transaction read a not-yet-existing document.
+      allow get: if isSignedIn() && (resource == null || resource.data.uid == request.auth.uid);
       allow list: if isSignedIn() && resource.data.active == true;
 
       // Accept both the legacy per-session UID document and the newer account-slot document.

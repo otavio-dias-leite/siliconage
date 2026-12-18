@@ -189,6 +189,8 @@ function makeInteriorFloorTexture(baseHex: number, isWood: boolean): THREE.Canva
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(3, 3);
+  // Floors are seen at grazing angles; three.js clamps this to the GPU maximum.
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -319,6 +321,7 @@ function makeOceanWaterTexture(): THREE.CanvasTexture {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   return tex;
 }

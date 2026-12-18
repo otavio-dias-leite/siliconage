@@ -4,6 +4,7 @@ import {
   computeCellRect,
   computeHandSocket,
   computeOpaqueBounds,
+  removeBorderBleedFragments,
   removeWhiteBackgroundFloodFill,
   selectArmorLayerPlacement,
   selectChibiFrameSpec,
@@ -15,6 +16,40 @@ test('computeCellRect slices 4x4 tileset grid accurately with optional inset', (
 
   const bottomRight = computeCellRect(1024, 1024, 4, 4, 3, 3, 4);
   assert.deepEqual(bottomRight, { x: 772, y: 772, w: 248, h: 248 });
+});
+
+test('computeCellRect tiles non-divisible images exactly with no overlap or overflow', () => {
+  const imgW = 1000;
+  const cols = 3;
+  let cursor = 0;
+  for (let c = 0; c < cols; c++) {
+    const r = computeCellRect(imgW, 100, cols, 1, c, 0, 0);
+    assert.equal(r.x, cursor);
+    cursor += r.w;
+  }
+  assert.equal(cursor, imgW);
+});
+
+test('removeBorderBleedFragments drops small border slivers but keeps the main sprite', () => {
+  const w = 12;
+  const h = 12;
+  const rgba = new Uint8ClampedArray(w * h * 4);
+  const paint = (x: number, y: number) => {
+    const o = (y * w + x) * 4;
+    rgba[o] = 10;
+    rgba[o + 1] = 10;
+    rgba[o + 2] = 10;
+    rgba[o + 3] = 255;
+  };
+  for (let y = 3; y <= 8; y++) for (let x = 3; x <= 8; x++) paint(x, y);
+  paint(0, 5);
+  paint(0, 6);
+
+  removeBorderBleedFragments(rgba, w, h);
+
+  assert.equal(rgba[(5 * w + 0) * 4 + 3], 0);
+  assert.equal(rgba[(6 * w + 0) * 4 + 3], 0);
+  assert.equal(rgba[(5 * w + 5) * 4 + 3], 255);
 });
 
 test('removeWhiteBackgroundFloodFill removes exterior white while preserving enclosed white eye highlights', () => {

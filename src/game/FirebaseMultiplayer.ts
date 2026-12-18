@@ -319,6 +319,11 @@ function getWorldSessionId(): string {
   return cachedWorldSessionId;
 }
 
+/** A presence document unchanged for this long (on the local clock) is treated as offline. */
+const PRESENCE_STALE_MS = 20_000;
+/** Records older than this on first sight belong to clients that vanished long ago. */
+const PRESENCE_ABANDONED_MS = 180_000;
+
 type WorldPresenceContext = {
   uid: string;
   firestore: ReturnType<typeof getFirestore>;
@@ -516,11 +521,17 @@ export function subscribeWorldPresence(
         limit(100),
       );
 
+      // Freshness is judged by "did this document change recently on MY clock", not by
+      // comparing the server timestamp with the local clock: any clock skew above the
+      // stale window used to hide every other player.
+      const lastChange = new Map<string, { stamp: number; seenAt: number }>();
+
       unsubscribe = onSnapshot(
         liveQuery,
         (snapshot) => {
           const now = Date.now();
           const remotes: RemotePlayerPresence[] = [];
+          const liveIds = new Set<string>();
           snapshot.forEach((docSnap) => {
             const d = docSnap.data();
             // Ignore only this browser session and old records from this account.
@@ -528,8 +539,20 @@ export function subscribeWorldPresence(
             if (!d.playerId && d.uid === myUid) return;
 
             const ts = d.updatedAt as Timestamp | null;
-            const updatedMs = ts?.toMillis ? ts.toMillis() : now;
-            if (now - updatedMs > 20_000) return;
+            const stamp = ts?.toMillis ? ts.toMillis() : 0;
+            const known = lastChange.get(docSnap.id);
+            if (!known) {
+              // First sight: discard only clearly abandoned records (tolerates large skew).
+              if (stamp && now - stamp > PRESENCE_ABANDONED_MS) return;
+              lastChange.set(docSnap.id, { stamp, seenAt: now });
+            } else if (known.stamp !== stamp) {
+              known.stamp = stamp;
+              known.seenAt = now;
+            } else if (now - known.seenAt > PRESENCE_STALE_MS) {
+              return;
+            }
+            liveIds.add(docSnap.id);
+            const updatedMs = now;
 
             remotes.push({
               uid: String(d.accountUid || d.uid),
@@ -550,6 +573,9 @@ export function subscribeWorldPresence(
               updatedAtMs: updatedMs,
             });
           });
+          for (const id of lastChange.keys()) {
+            if (!liveIds.has(id)) lastChange.delete(id);
+          }
           onPlayers(remotes);
         },
         (error) => {

@@ -29,6 +29,30 @@ export default defineConfig(() => {
         },
       },
     ],
+    build: {
+      // Split the single ~1.5 MB bundle so the browser caches the heavy vendors
+      // (three.js, Firebase, React) independently from game code that changes often.
+      chunkSizeWarningLimit: 900,
+      rolldownOptions: {
+        output: {
+          codeSplitting: {
+            groups: [
+              { name: 'vendor-three', test: /node_modules[\\/]three[\\/]/, priority: 30 },
+              {
+                name: 'vendor-firebase',
+                test: /node_modules[\\/](@firebase|firebase)[\\/]/,
+                priority: 20,
+              },
+              {
+                name: 'vendor-react',
+                test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+                priority: 10,
+              },
+            ],
+          },
+        },
+      },
+    },
     // Pre-bundle pre-installed React hook libraries at boot so lazy discovery
     // with HMR disabled cannot split React across mismatched .vite/deps hashes.
     optimizeDeps: {

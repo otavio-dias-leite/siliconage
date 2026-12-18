@@ -40,11 +40,91 @@ export function computeCellRect(
 ): CellRect {
   const cellW = imgW / cols;
   const cellH = imgH / rows;
-  const x = Math.round(col * cellW) + insetPx;
-  const y = Math.round(row * cellH) + insetPx;
-  const w = Math.max(1, Math.round(cellW) - insetPx * 2);
-  const h = Math.max(1, Math.round(cellH) - insetPx * 2);
-  return { x, y, w, h };
+  // Round the cell EDGES (not position and size independently) so neighbouring cells
+  // tile the image exactly: no drift, gaps, overlap or overflow on non-divisible sizes.
+  const x0 = Math.round(col * cellW);
+  const x1 = Math.round((col + 1) * cellW);
+  const y0 = Math.round(row * cellH);
+  const y1 = Math.round((row + 1) * cellH);
+  // Never let the inset swallow the whole cell on tiny tiles.
+  const insetX = Math.min(insetPx, Math.max(0, Math.floor((x1 - x0 - 1) / 2)));
+  const insetY = Math.min(insetPx, Math.max(0, Math.floor((y1 - y0 - 1) / 2)));
+  return {
+    x: x0 + insetX,
+    y: y0 + insetY,
+    w: Math.max(1, x1 - x0 - insetX * 2),
+    h: Math.max(1, y1 - y0 - insetY * 2),
+  };
+}
+
+/**
+ * Removes opaque fragments that touch the cell border and are much smaller than the main
+ * sprite. These are slivers of the NEIGHBOURING sprite that bleed in at the cell edge.
+ */
+export function removeBorderBleedFragments(
+  rgba: Uint8ClampedArray,
+  w: number,
+  h: number,
+  alphaMin = 24,
+  keepRatio = 0.35,
+): void {
+  const total = w * h;
+  const label = new Int32Array(total);
+  const queue = new Int32Array(total);
+  const areas: number[] = [0];
+  const touchesBorder: boolean[] = [false];
+  let largest = 0;
+
+  for (let start = 0; start < total; start++) {
+    if (label[start] !== 0 || rgba[start * 4 + 3] < alphaMin) continue;
+    const id = areas.length;
+    let head = 0;
+    let tail = 0;
+    let area = 0;
+    let border = false;
+    label[start] = id;
+    queue[tail++] = start;
+    while (head < tail) {
+      const cur = queue[head++];
+      area++;
+      const cx = cur % w;
+      const cy = (cur - cx) / w;
+      if (cx === 0 || cy === 0 || cx === w - 1 || cy === h - 1) border = true;
+      if (cx > 0 && label[cur - 1] === 0 && rgba[(cur - 1) * 4 + 3] >= alphaMin) {
+        label[cur - 1] = id;
+        queue[tail++] = cur - 1;
+      }
+      if (cx < w - 1 && label[cur + 1] === 0 && rgba[(cur + 1) * 4 + 3] >= alphaMin) {
+        label[cur + 1] = id;
+        queue[tail++] = cur + 1;
+      }
+      if (cy > 0 && label[cur - w] === 0 && rgba[(cur - w) * 4 + 3] >= alphaMin) {
+        label[cur - w] = id;
+        queue[tail++] = cur - w;
+      }
+      if (cy < h - 1 && label[cur + w] === 0 && rgba[(cur + w) * 4 + 3] >= alphaMin) {
+        label[cur + w] = id;
+        queue[tail++] = cur + w;
+      }
+    }
+    areas.push(area);
+    touchesBorder.push(border);
+    if (area > largest) largest = area;
+  }
+
+  if (areas.length <= 2) return;
+  const drop = new Uint8Array(areas.length);
+  let any = false;
+  for (let id = 1; id < areas.length; id++) {
+    if (touchesBorder[id] && areas[id] < largest * keepRatio) {
+      drop[id] = 1;
+      any = true;
+    }
+  }
+  if (!any) return;
+  for (let i = 0; i < total; i++) {
+    if (label[i] !== 0 && drop[label[i]]) rgba[i * 4 + 3] = 0;
+  }
 }
 
 export function removeWhiteBackgroundFloodFill(
@@ -569,6 +649,7 @@ export function sliceCutoutSpriteCell(
   if (stripMannequinSkin) {
     stripMannequinSkinPixels(imgData.data, rect.w, rect.h);
   }
+  removeBorderBleedFragments(imgData.data, rect.w, rect.h);
   wctx.putImageData(imgData, 0, 0);
 
   const bounds = computeOpaqueBounds(imgData.data, rect.w, rect.h);
@@ -621,7 +702,11 @@ export function sliceSeamlessTile(
   const rctx = raw.getContext('2d')!;
   rctx.imageSmoothingEnabled = true;
   rctx.imageSmoothingQuality = 'high';
-  rctx.drawImage(img, rect.x, rect.y, rect.w, rect.h, 0, 0, outSize, outSize);
+  // Centre-crop to a square so non-square cells are not stretched into the tile.
+  const side = Math.min(rect.w, rect.h);
+  const srcX = rect.x + (rect.w - side) / 2;
+  const srcY = rect.y + (rect.h - side) / 2;
+  rctx.drawImage(img, srcX, srcY, side, side, 0, 0, outSize, outSize);
 
   const out = document.createElement('canvas');
   out.width = outSize;

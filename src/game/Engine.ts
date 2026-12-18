@@ -96,7 +96,16 @@ interface RemoteActorEntry {
   appearance: CharacterAppearance;
   characterName: string;
   lastSeenMs: number;
+  /** Estimated velocity (units/s) used to extrapolate between ~1s presence updates. */
+  velX: number;
+  velZ: number;
+  lastTargetChangeMs: number;
 }
+
+/** Remote avatars are hidden/removed if no presence update arrives for this long. */
+const REMOTE_EXPIRE_MS = 20_000;
+/** Maximum time a remote avatar is extrapolated past its last known position. */
+const REMOTE_EXTRAPOLATE_MAX_S = 1.4;
 
 const CAMERA_MODE_TARGETS: Record<CameraMode, { dist: number; pitch: number }> = {
   first: { dist: 0.4, pitch: 0.04 },
@@ -1078,9 +1087,29 @@ export class SiliconAgeEngine {
           },
           characterName: rp.characterName,
           lastSeenMs: now,
+          velX: 0,
+          velZ: 0,
+          lastTargetChangeMs: now,
         };
         this.remoteActors.set(remoteId, entry);
       } else {
+        const moved = rp.x !== entry.targetX || rp.z !== entry.targetZ;
+        if (moved) {
+          const elapsedS = (now - entry.lastTargetChangeMs) / 1000;
+          const sameSpace = entry.location === rp.location;
+          if (sameSpace && elapsedS > 0.15 && elapsedS < 3) {
+            const clampSpeed = (v: number) => Math.max(-14, Math.min(14, v));
+            entry.velX = clampSpeed((rp.x - entry.targetX) / elapsedS);
+            entry.velZ = clampSpeed((rp.z - entry.targetZ) / elapsedS);
+          } else {
+            entry.velX = 0;
+            entry.velZ = 0;
+          }
+          entry.lastTargetChangeMs = now;
+        } else if (now - entry.lastTargetChangeMs > 1800) {
+          entry.velX = 0;
+          entry.velZ = 0;
+        }
         entry.location = rp.location;
         entry.region = rp.region;
         entry.targetX = rp.x;
@@ -1388,7 +1417,7 @@ export class SiliconAgeEngine {
     for (const [uid, entry] of this.remoteActors) {
       // A crashed/disconnected client may not get a chance to delete its Firestore
       // presence document. Expire its avatar locally even if no new snapshot arrives.
-      if (now - entry.lastSeenMs > 15_000) {
+      if (now - entry.lastSeenMs > REMOTE_EXPIRE_MS) {
         this.scene.remove(entry.actor.group);
         entry.actor.dispose();
         this.remoteActors.delete(uid);
@@ -1397,8 +1426,13 @@ export class SiliconAgeEngine {
 
       const sameLocation = entry.location === this.location;
       entry.state.animTime += dt;
-      const dx = entry.targetX - entry.state.x;
-      const dz = entry.targetZ - entry.state.z;
+      // Dead-reckon between presence updates so other players glide instead of stepping.
+      const sinceChangeS = Math.min(
+        REMOTE_EXTRAPOLATE_MAX_S,
+        (now - entry.lastTargetChangeMs) / 1000,
+      );
+      const dx = entry.targetX + entry.velX * sinceChangeS - entry.state.x;
+      const dz = entry.targetZ + entry.velZ * sinceChangeS - entry.state.z;
       const moveDist = Math.hypot(dx, dz);
       const lerpAlpha = 1 - Math.exp(-9 * dt);
       entry.state.x += dx * lerpAlpha;
