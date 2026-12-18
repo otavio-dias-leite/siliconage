@@ -24,6 +24,7 @@ import {
   limit,
   onSnapshot,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
@@ -306,6 +307,23 @@ export async function deleteCharacterSlot(uid: string, slotIndex: number): Promi
 /**
  * Publishes live player transform, interior location, animation & exact held item to `world_presence/{uid}`.
  */
+let cachedWorldSessionId: string | null = null;
+function getWorldSessionId(): string {
+  if (cachedWorldSessionId) return cachedWorldSessionId;
+  try {
+    const key = 'silicon_age_world_session_v1';
+    cachedWorldSessionId = sessionStorage.getItem(key) || (
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto
+        ? crypto.randomUUID()
+        : `session_${Date.now()}_${Math.random().toString(36).slice(2)}`
+    );
+    sessionStorage.setItem(key, cachedWorldSessionId);
+  } catch {
+    cachedWorldSessionId = `session_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  }
+  return cachedWorldSessionId;
+}
+
 export async function publishWorldPresence(
   uid: string,
   slotIndex: number,
@@ -327,10 +345,21 @@ export async function publishWorldPresence(
   const playerId = `${uid}_slot_${slotIndex}`;
   const path = `world_presence/${playerId}`;
   const ref = doc(db, 'world_presence', playerId);
+  const sessionId = getWorldSessionId();
   try {
-    await setDoc(ref, {
+    await runTransaction(db, async (transaction) => {
+      const existing = await transaction.get(ref);
+      if (existing.exists()) {
+        const current = existing.data();
+        const lastSeen = current.updatedAt?.toMillis?.() || 0;
+        if (current.sessionId && current.sessionId !== sessionId && Date.now() - lastSeen < 15000) {
+          throw new Error('Este personagem já está conectado em outra aba ou dispositivo.');
+        }
+      }
+      transaction.set(ref, {
       uid,
       playerId,
+      sessionId,
       characterName: data.characterName.trim().slice(0, 24) || 'Viajante',
       region: data.region,
       location: data.location,
@@ -345,8 +374,10 @@ export async function publishWorldPresence(
       eyeTone: data.eyeTone,
       active: true,
       updatedAt: serverTimestamp(),
+      });
     });
   } catch (error) {
+    if (error instanceof Error && error.message.includes('já está conectado')) throw error;
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -355,7 +386,12 @@ export async function clearWorldPresence(uid: string, slotIndex: number): Promis
   const playerId = `${uid}_slot_${slotIndex}`;
   const path = `world_presence/${playerId}`;
   try {
-    await deleteDoc(doc(db, 'world_presence', playerId));
+    const ref = doc(db, 'world_presence', playerId);
+    const sessionId = getWorldSessionId();
+    await runTransaction(db, async (transaction) => {
+      const existing = await transaction.get(ref);
+      if (existing.exists() && existing.data().sessionId === sessionId) transaction.delete(ref);
+    });
   } catch (error) {
     console.warn('Could not clear world presence:', path, error);
   }
