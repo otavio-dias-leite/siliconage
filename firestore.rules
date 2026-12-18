@@ -414,24 +414,58 @@ service cloud.firestore {
       allow delete: if false;
     }
 
+    function isValidLegacyWorldPresence(data, playerId) {
+      return data.keys().hasAll([
+          'uid', 'characterName', 'region', 'location', 'x', 'y', 'z',
+          'facingAngle', 'animState', 'armorId', 'weaponId',
+          'hairTone', 'eyeTone', 'active', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'characterName', 'region', 'location', 'x', 'y', 'z',
+          'facingAngle', 'animState', 'armorId', 'weaponId',
+          'hairTone', 'eyeTone', 'active', 'updatedAt'
+        ])
+        && data.uid == request.auth.uid
+        && data.uid == playerId
+        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 24
+        && isValidRegion(data.region)
+        && isValidLocation(data.location)
+        && data.x is number && data.x >= -600 && data.x <= 2600
+        && data.y is number && data.y >= -100 && data.y <= 300
+        && data.z is number && data.z >= -600 && data.z <= 600
+        && data.facingAngle is number && data.facingAngle >= -10 && data.facingAngle <= 10
+        && data.animState is string && data.animState in ['idle', 'walk', 'run', 'jump', 'fall', 'land', 'dash', 'attack']
+        && data.armorId is string && data.armorId in ['none', 'gothic_plate']
+        && isValidHeldItem(data.weaponId)
+        && data.hairTone is string && data.hairTone in ['obsidian', 'ash', 'crimson', 'ivory']
+        && data.eyeTone is string && data.eyeTone in ['crimson', 'cyan', 'amber', 'emerald']
+        && data.active == true
+        && data.updatedAt is timestamp;
+    }
+
     match /world_presence/{playerId} {
       allow get: if isSignedIn() && resource.data.uid == request.auth.uid;
       allow list: if isSignedIn() && resource.data.active == true;
 
+      // Accept both the legacy per-session UID document and the newer account-slot document.
       allow create: if isSignedIn()
-        && incoming().uid == request.auth.uid
-        && isValidWorldPresence(incoming(), playerId)
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          isValidLegacyWorldPresence(incoming(), playerId)
+          || isValidWorldPresence(incoming(), playerId)
+        );
 
       allow update: if isSignedIn()
         && existing().uid == request.auth.uid
-        && isValidWorldPresence(incoming(), playerId)
-        && incoming().uid == existing().uid
         && incoming().updatedAt == request.time
+        && (
+          isValidLegacyWorldPresence(incoming(), playerId)
+          || isValidWorldPresence(incoming(), playerId)
+        )
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'characterName', 'region', 'location', 'x', 'y', 'z', 'facingAngle',
           'animState', 'armorId', 'weaponId', 'hairTone', 'eyeTone',
-          'sessionId', 'active', 'updatedAt'
+          'playerId', 'sessionId', 'active', 'updatedAt'
         ]);
 
       allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
