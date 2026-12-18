@@ -68,7 +68,7 @@ export class WorldContentSystem {
 
       const texture = this.loader.load(
         definition.spriteUrl,
-        () => { if (!this.disposed) texture.needsUpdate = true; },
+        undefined,
         undefined,
         (error) => console.error('Falha ao carregar sprite do mundo:', definition.name, error),
       );
