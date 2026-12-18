@@ -113,14 +113,14 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidWorldPresence(data, userId) {
+    function isValidWorldPresence(data, playerId) {
       return data.keys().hasAll([
-          'uid', 'characterName', 'region', 'location', 'x', 'y', 'z',
+          'uid', 'playerId', 'characterName', 'region', 'location', 'x', 'y', 'z',
           'facingAngle', 'animState', 'armorId', 'weaponId',
           'hairTone', 'eyeTone', 'active', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'characterName', 'region', 'location', 'x', 'y', 'z',
+          'uid', 'playerId', 'characterName', 'region', 'location', 'x', 'y', 'z',
           'facingAngle', 'animState', 'armorId', 'weaponId',
           'hairTone', 'eyeTone', 'active', 'updatedAt'
         ])
@@ -129,7 +129,9 @@ service cloud.firestore {
         && data.uid.size() <= 128
         && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
         && data.uid == request.auth.uid
-        && data.uid == userId
+        && data.playerId is string
+        && data.playerId == playerId
+        && data.playerId.size() <= 180
         && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 24
         && isValidRegion(data.region)
         && isValidLocation(data.location)
@@ -303,7 +305,7 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
 
-      allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
 
       match /characters/{slotId} {
         allow get: if isValidId(userId)
@@ -410,20 +412,18 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    match /world_presence/{userId} {
-      allow get: if isSignedIn() && isValidId(userId);
+    match /world_presence/{playerId} {
+      allow get: if isSignedIn() && resource.data.uid == request.auth.uid;
       allow list: if isSignedIn() && resource.data.active == true;
 
       allow create: if isSignedIn()
-        && isValidId(userId)
-        && isOwner(userId)
-        && isValidWorldPresence(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && isValidWorldPresence(incoming(), playerId)
         && incoming().updatedAt == request.time;
 
       allow update: if isSignedIn()
-        && isValidId(userId)
-        && isOwner(userId)
-        && isValidWorldPresence(incoming(), userId)
+        && existing().uid == request.auth.uid
+        && isValidWorldPresence(incoming(), playerId)
         && incoming().uid == existing().uid
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
