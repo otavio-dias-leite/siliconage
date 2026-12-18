@@ -1,4 +1,4 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, getApps } from 'firebase/app';
 import {
   getAuth,
   GoogleAuthProvider,
@@ -11,7 +11,6 @@ import {
   collection,
   doc,
   getDoc,
-  getDocFromServer,
   getDocs,
   getFirestore,
   limit,
@@ -20,8 +19,30 @@ import {
   setDoc,
   where,
 } from 'firebase/firestore';
-import firebaseConfig from '../../firebase-applet-config.json';
+import fallbackConfig from '../../firebase-applet-config.json';
 import type { SaveGameData } from './types';
+
+const env = import.meta.env;
+const firebaseConfig = {
+  apiKey: env.VITE_FIREBASE_API_KEY || fallbackConfig.apiKey,
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || fallbackConfig.authDomain,
+  projectId: env.VITE_FIREBASE_PROJECT_ID || fallbackConfig.projectId,
+  storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || fallbackConfig.storageBucket,
+  messagingSenderId: env.VITE_FIREBASE_MESSAGING_SENDER_ID || fallbackConfig.messagingSenderId,
+  appId: env.VITE_FIREBASE_APP_ID || fallbackConfig.appId,
+};
+const firestoreDatabaseId =
+  env.VITE_FIREBASE_DATABASE_ID || fallbackConfig.firestoreDatabaseId;
+
+if (!firebaseConfig.apiKey || !firebaseConfig.projectId || !firebaseConfig.appId) {
+  throw new Error('Firebase não configurado. Defina as variáveis VITE_FIREBASE_* no ambiente.');
+}
+
+const app = getApps().length ? getApps()[0] : initializeApp(firebaseConfig);
+export const db = getFirestore(app, firestoreDatabaseId);
+export const auth = getAuth(app);
+const googleProvider = new GoogleAuthProvider();
+googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export enum OperationType {
   CREATE = 'create',
@@ -42,18 +63,9 @@ export interface FirestoreErrorInfo {
     emailVerified?: boolean | null;
     isAnonymous?: boolean | null;
     tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
+    providerInfo?: { providerId?: string | null; email?: string | null }[];
   };
 }
-
-const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
-export const auth = getAuth(app);
-const googleProvider = new GoogleAuthProvider();
-googleProvider.setCustomParameters({ prompt: 'select_account' });
 
 export function handleFirestoreError(
   error: unknown,
@@ -68,30 +80,17 @@ export function handleFirestoreError(
       emailVerified: auth.currentUser?.emailVerified,
       isAnonymous: auth.currentUser?.isAnonymous,
       tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
+      providerInfo: auth.currentUser?.providerData.map((provider) => ({
+        providerId: provider.providerId,
+        email: provider.email,
+      })) || [],
     },
     operationType,
     path,
   };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  console.error('Firestore Error:', JSON.stringify(errInfo));
   throw new Error(JSON.stringify(errInfo));
 }
-
-async function testConnection(): Promise<void> {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
-  }
-}
-
-void testConnection();
 
 export function subscribeToAuth(cb: (user: User | null) => void): () => void {
   return onAuthStateChanged(auth, cb);
@@ -99,9 +98,7 @@ export function subscribeToAuth(cb: (user: User | null) => void): () => void {
 
 export async function signInWithGoogleAccount(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
-  if (result.user) {
-    await ensureUserProfile(result.user);
-  }
+  await ensureUserProfile(result.user);
   return result.user;
 }
 
@@ -109,16 +106,16 @@ export async function signOutAccount(): Promise<void> {
   await signOut(auth);
 }
 
-function clampString(val: string, maxLen: number, fallback: string): string {
-  const clean = (val || fallback).trim().slice(0, maxLen);
-  return clean.length > 0 ? clean : fallback;
+function clampString(value: string | null | undefined, maxLen: number, fallback: string): string {
+  const clean = (value || fallback).trim().slice(0, maxLen);
+  return clean || fallback;
 }
 
 export async function ensureUserProfile(user: User): Promise<void> {
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
-  const displayName = clampString(user.displayName || 'Guerreiro do Silício', 80, 'Guerreiro');
-  const email = clampString(user.email || 'user@siliconage.game', 120, 'user@siliconage.game');
+  const displayName = clampString(user.displayName, 80, 'Guerreiro do Silício');
+  const email = clampString(user.email, 120, 'user@siliconage.game');
   try {
     const snap = await getDoc(ref);
     if (!snap.exists()) {
@@ -130,15 +127,7 @@ export async function ensureUserProfile(user: User): Promise<void> {
         updatedAt: serverTimestamp(),
       });
     } else {
-      await setDoc(
-        ref,
-        {
-          displayName,
-          email,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true },
-      );
+      await setDoc(ref, { displayName, email, updatedAt: serverTimestamp() }, { merge: true });
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
@@ -154,11 +143,7 @@ export async function saveToCloud(slotId: string, data: SaveGameData): Promise<v
     await ensureUserProfile(user);
     const ref = doc(db, 'users', user.uid, 'saves', safeSlotId);
     const existing = await getDoc(ref);
-
-    const invEntries = Object.entries(data.inventory).slice(0, 40);
-    const inventoryKeys = invEntries.map(([k]) => k.slice(0, 64));
-    const inventoryCounts = invEntries.map(([, v]) => Math.max(0, Math.min(999, Math.round(v))));
-
+    const inventoryEntries = Object.entries(data.inventory || {}).slice(0, 40);
     const basePayload = {
       ownerId: user.uid,
       slotName: clampString(data.slotName, 64, 'Castelo Carmesim'),
@@ -177,22 +162,18 @@ export async function saveToCloud(slotId: string, data: SaveGameData): Promise<v
       equippedWeapon: clampString(data.equippedWeapon, 64, 'crimson_blade'),
       equippedArmor: clampString(data.equippedArmor, 64, 'obsidian_plate'),
       equippedRelic: (data.equippedRelic || '').slice(0, 64),
-      activeAbilities: data.activeAbilities.slice(0, 4).map((a) => a.slice(0, 64)),
-      unlockedAbilities: data.unlockedAbilities.slice(0, 8).map((a) => a.slice(0, 64)),
-      inventoryKeys,
-      inventoryCounts,
+      activeAbilities: (data.activeAbilities || []).slice(0, 4).map((item) => item.slice(0, 64)),
+      unlockedAbilities: (data.unlockedAbilities || []).slice(0, 8).map((item) => item.slice(0, 64)),
+      inventoryKeys: inventoryEntries.map(([key]) => key.slice(0, 64)),
+      inventoryCounts: inventoryEntries.map(([, value]) => Math.max(0, Math.min(999, Math.round(value)))),
       questStage: Math.max(0, Math.min(20, Math.round(data.questStage))),
       secretFound: Boolean(data.secretFound),
       bossDefeated: Boolean(data.bossDefeated),
       dragonUnlocked: Boolean(data.dragonUnlocked),
       updatedAt: serverTimestamp(),
     };
-
     if (!existing.exists()) {
-      await setDoc(ref, {
-        ...basePayload,
-        createdAt: serverTimestamp(),
-      });
+      await setDoc(ref, { ...basePayload, createdAt: serverTimestamp() });
     } else {
       await setDoc(ref, basePayload, { merge: true });
     }
@@ -206,47 +187,47 @@ export async function loadCloudSaves(): Promise<SaveGameData[]> {
   if (!user) return [];
   const path = `users/${user.uid}/saves`;
   try {
-    const q = query(
+    const savesQuery = query(
       collection(db, 'users', user.uid, 'saves'),
       where('ownerId', '==', user.uid),
       limit(10),
     );
-    const snap = await getDocs(q);
+    const snapshot = await getDocs(savesQuery);
     const saves: SaveGameData[] = [];
-    snap.forEach((docSnap) => {
-      const d = docSnap.data();
-      const inv: Record<string, number> = {};
-      const keys: string[] = Array.isArray(d.inventoryKeys) ? d.inventoryKeys : [];
-      const counts: number[] = Array.isArray(d.inventoryCounts) ? d.inventoryCounts : [];
-      keys.forEach((k, i) => {
-        inv[k] = typeof counts[i] === 'number' ? counts[i] : 1;
+    snapshot.forEach((docSnap) => {
+      const data = docSnap.data();
+      const inventory: Record<string, number> = {};
+      const keys: string[] = Array.isArray(data.inventoryKeys) ? data.inventoryKeys : [];
+      const counts: number[] = Array.isArray(data.inventoryCounts) ? data.inventoryCounts : [];
+      keys.forEach((key, index) => {
+        inventory[key] = typeof counts[index] === 'number' ? counts[index] : 1;
       });
       saves.push({
         slotId: docSnap.id,
-        slotName: String(d.slotName || 'Castelo Carmesim'),
-        region: String(d.region || 'Império Carmesim'),
-        level: Number(d.level || 1),
-        xp: Number(d.xp || 0),
-        hp: Number(d.hp || 960),
-        maxHp: Number(d.maxHp || 960),
-        mp: Number(d.mp || 420),
-        maxMp: Number(d.maxMp || 420),
-        gold: Number(d.gold || 0),
-        playTimeSec: Number(d.playTimeSec || 0),
-        posX: Number(d.posX || 0),
-        posY: Number(d.posY || 0),
-        posZ: Number(d.posZ || 42),
-        equippedWeapon: String(d.equippedWeapon || 'crimson_blade'),
-        equippedArmor: String(d.equippedArmor || 'obsidian_plate'),
-        equippedRelic: String(d.equippedRelic || ''),
-        activeAbilities: Array.isArray(d.activeAbilities) ? d.activeAbilities : ['enxame', 'ruptura', 'escudo', 'distorcao'],
-        unlockedAbilities: Array.isArray(d.unlockedAbilities) ? d.unlockedAbilities : ['enxame', 'ruptura', 'escudo', 'distorcao', 'sobrecarga', 'reconstrucao'],
-        inventory: inv,
-        questStage: Number(d.questStage || 0),
-        secretFound: Boolean(d.secretFound),
-        bossDefeated: Boolean(d.bossDefeated),
-        dragonUnlocked: Boolean(d.dragonUnlocked),
-        savedAt: d.updatedAt?.toMillis ? d.updatedAt.toMillis() : Date.now(),
+        slotName: String(data.slotName || 'Castelo Carmesim'),
+        region: String(data.region || 'Império Carmesim'),
+        level: Number(data.level || 1),
+        xp: Number(data.xp || 0),
+        hp: Number(data.hp || 960),
+        maxHp: Number(data.maxHp || 960),
+        mp: Number(data.mp || 420),
+        maxMp: Number(data.maxMp || 420),
+        gold: Number(data.gold || 0),
+        playTimeSec: Number(data.playTimeSec || 0),
+        posX: Number(data.posX || 0),
+        posY: Number(data.posY || 0),
+        posZ: Number(data.posZ || 42),
+        equippedWeapon: String(data.equippedWeapon || 'crimson_blade'),
+        equippedArmor: String(data.equippedArmor || 'obsidian_plate'),
+        equippedRelic: String(data.equippedRelic || ''),
+        activeAbilities: Array.isArray(data.activeAbilities) ? data.activeAbilities : ['enxame', 'ruptura', 'escudo', 'distorcao'],
+        unlockedAbilities: Array.isArray(data.unlockedAbilities) ? data.unlockedAbilities : ['enxame', 'ruptura', 'escudo', 'distorcao', 'sobrecarga', 'reconstrucao'],
+        inventory,
+        questStage: Number(data.questStage || 0),
+        secretFound: Boolean(data.secretFound),
+        bossDefeated: Boolean(data.bossDefeated),
+        dragonUnlocked: Boolean(data.dragonUnlocked),
+        savedAt: data.updatedAt?.toMillis ? data.updatedAt.toMillis() : Date.now(),
         source: 'cloud',
       });
     });
