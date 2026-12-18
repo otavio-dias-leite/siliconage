@@ -18,20 +18,33 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Explain skipped deployment when Firebase credential is not configured
-        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT == '' }}
-        run: echo '::warning::Firestore rules were not deployed because FIREBASE_SERVICE_ACCOUNT is not configured in GitHub Actions.'
+
+      - name: Check Firebase deployment credential
+        id: firebase-credential
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+        run: |
+          if [ -n "$FIREBASE_SERVICE_ACCOUNT" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Firestore rules were not deployed. Configure FIREBASE_SERVICE_ACCOUNT in GitHub Actions secrets to enable this step."
+          fi
+
       - uses: google-github-actions/auth@v2
-        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+        if: steps.firebase-credential.outputs.configured == 'true'
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+
       - uses: actions/setup-node@v4
-        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+        if: steps.firebase-credential.outputs.configured == 'true'
         with:
           node-version: 22
+
       - name: Install Firebase CLI
-        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+        if: steps.firebase-credential.outputs.configured == 'true'
         run: npm install --global firebase-tools
+
       - name: Deploy Firestore rules
-        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
+        if: steps.firebase-credential.outputs.configured == 'true'
         run: firebase deploy --only firestore:rules --project qualified-augury-b3x0l --non-interactive
