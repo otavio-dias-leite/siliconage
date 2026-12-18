@@ -182,7 +182,7 @@ export default function App() {
 
     if (userRef.current && !guestRef.current) {
       void saveCharacterSlot(userRef.current.uid, updated, false).catch(() => {});
-      void publishWorldPresence(userRef.current.uid, {
+      void publishWorldPresence(userRef.current.uid, slot.slotIndex, {
         characterName: snapshot.characterName,
         region: snapshot.region,
         location: snapshot.location,
@@ -313,7 +313,9 @@ export default function App() {
       return;
     }
 
-    const unsubPresence = subscribeWorldPresence(user.uid, (remotes) => {
+    const currentSlot = activeSlotRef.current;
+    const myPlayerId = currentSlot ? `${user.uid}_slot_${currentSlot.slotIndex}` : '';
+    const unsubPresence = subscribeWorldPresence(myPlayerId, (remotes) => {
       engineRef.current?.updateRemotePlayers(remotes);
     });
 
@@ -332,7 +334,9 @@ export default function App() {
     const interval = window.setInterval(() => {
       if (phaseRef.current !== 'playing' || !engineRef.current) return;
       const snap = engineRef.current.getCurrentCharacterSnapshot();
-      void publishWorldPresence(user.uid, {
+      const slot = activeSlotRef.current;
+      if (!slot) return;
+      void publishWorldPresence(user.uid, slot.slotIndex, {
         characterName: snap.characterName,
         region: snap.region,
         location: snap.location,
@@ -349,7 +353,8 @@ export default function App() {
     }, 1100);
 
     const onBeforeUnload = () => {
-      void clearWorldPresence(user.uid);
+      const slot = activeSlotRef.current;
+      if (slot) void clearWorldPresence(user.uid, slot.slotIndex);
     };
     window.addEventListener('beforeunload', onBeforeUnload);
 
@@ -362,7 +367,7 @@ export default function App() {
       window.removeEventListener('beforeunload', onBeforeUnload);
       void clearWorldPresence(user.uid);
     };
-  }, [user, guestMode]);
+  }, [user, guestMode, activeSlot?.slotIndex]);
 
   const publishJoinArrival = (slot: CharacterSlotData) => {
     if (!user || guestMode) return;
