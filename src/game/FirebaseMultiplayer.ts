@@ -311,17 +311,12 @@ let legacyPresenceMode = false;
 let legacyPresenceSlotIndex: number | null = null;
 function getWorldSessionId(): string {
   if (cachedWorldSessionId) return cachedWorldSessionId;
-  try {
-    const key = 'silicon_age_world_session_v1';
-    cachedWorldSessionId = sessionStorage.getItem(key) || (
-      typeof crypto !== 'undefined' && 'randomUUID' in crypto
-        ? crypto.randomUUID()
-        : `session_${Date.now()}_${Math.random().toString(36).slice(2)}`
-    );
-    sessionStorage.setItem(key, cachedWorldSessionId);
-  } catch {
-    cachedWorldSessionId = `session_${Date.now()}_${Math.random().toString(36).slice(2)}`;
-  }
+  // Keep this identifier in memory only: duplicated browser tabs can clone
+  // sessionStorage, but each running tab must own a different presence identity.
+  cachedWorldSessionId =
+    typeof crypto !== 'undefined' && 'randomUUID' in crypto
+      ? crypto.randomUUID()
+      : `session_${Date.now()}_${Math.random().toString(36).slice(2)}`;
   return cachedWorldSessionId;
 }
 
