@@ -327,6 +327,7 @@ type WorldPresenceContext = {
 
 let worldPresenceContextPromise: Promise<WorldPresenceContext> | null = null;
 let modernPresenceMode = false;
+let legacyPresenceMode = false;
 
 async function getWorldPresenceContext(): Promise<WorldPresenceContext> {
   if (worldPresenceContextPromise) return worldPresenceContextPromise;
@@ -411,6 +412,7 @@ export async function publishWorldPresence(
       ...values,
     });
     modernPresenceMode = false;
+    legacyPresenceMode = true;
   };
 
   const writeModernPresence = async () => {
@@ -437,41 +439,38 @@ export async function publishWorldPresence(
       });
     });
     modernPresenceMode = true;
+    legacyPresenceMode = false;
   };
 
-  if (modernPresenceMode) {
+  if (legacyPresenceMode) {
     try {
-      await writeModernPresence();
+      await writeLegacyPresence();
       return;
     } catch (error) {
-      if (error instanceof Error && error.message.includes('já está conectado')) throw error;
-      const message = error instanceof Error ? error.message : String(error);
-      if (!message.includes('Missing or insufficient permissions')) {
-        handleFirestoreError(error, OperationType.WRITE, path);
-      }
-      // The project may still be running the older per-UID rules.
-      try {
-        await writeLegacyPresence();
-        return;
-      } catch (legacyError) {
-        handleFirestoreError(legacyError, OperationType.WRITE, `world_presence/${presenceUid}`);
-      }
+      handleFirestoreError(error, OperationType.WRITE, `world_presence/${presenceUid}`);
     }
   }
 
   try {
-    await writeLegacyPresence();
-  } catch (legacyError) {
-    const message = legacyError instanceof Error ? legacyError.message : String(legacyError);
-    if (!message.includes('Missing or insufficient permissions')) {
-      handleFirestoreError(legacyError, OperationType.WRITE, `world_presence/${presenceUid}`);
+    // Prefer the per-character document when the new rules are deployed.
+    await writeModernPresence();
+    return;
+  } catch (modernError) {
+    if (modernError instanceof Error && modernError.message.includes('já está conectado')) {
+      throw modernError;
     }
-    // New rules authorize account-slot IDs and require a session lease.
-    try {
-      await writeModernPresence();
-    } catch (modernError) {
-      if (modernError instanceof Error && modernError.message.includes('já está conectado')) throw modernError;
+    const message = modernError instanceof Error ? modernError.message : String(modernError);
+    if (!message.includes('Missing or insufficient permissions')) {
       handleFirestoreError(modernError, OperationType.WRITE, path);
+    }
+
+    // Older deployed rules only authorize world_presence/{auth.uid}.
+    try {
+      await writeLegacyPresence();
+      legacyPresenceMode = true;
+      return;
+    } catch (legacyError) {
+      handleFirestoreError(legacyError, OperationType.WRITE, `world_presence/${presenceUid}`);
     }
   }
 }
