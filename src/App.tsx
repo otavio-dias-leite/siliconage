@@ -353,7 +353,6 @@ export default function App() {
     }, 1100);
 
     const onBeforeUnload = () => {
-      const slot = activeSlotRef.current;
       if (currentSlot) void clearWorldPresence(user.uid, currentSlot.slotIndex);
     };
     window.addEventListener('beforeunload', onBeforeUnload);
