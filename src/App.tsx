@@ -9,6 +9,8 @@ import {
 } from './game/FirebaseService';
 import { loadAllSaves } from './game/SaveSystem';
 import { TitleScreen } from './components/TitleScreen';
+import { ParentSelection } from './components/ParentSelection';
+import type { CharacterHeritage } from './game/types';
 import { GameHud } from './components/GameHud';
 import { MobileControls } from './components/MobileControls';
 import {
@@ -29,6 +31,7 @@ function SiliconAgeShell() {
   const [user, setUser] = useState<User | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
   const [saves, setSaves] = useState<SaveGameData[]>([]);
+  const [choosingParents, setChoosingParents] = useState(false);
 
   const [inventoryOpen, setInventoryOpen] = useState(false);
   const [atlasOpen, setAtlasOpen] = useState(false);
@@ -96,7 +99,7 @@ function SiliconAgeShell() {
       if (hud.screen === 'title' && !atlasOpen && !downloadsOpen) {
         if (e.code === 'Enter' || e.code === 'Space') {
           e.preventDefault();
-          engine.startNewGame();
+          setChoosingParents(true);
           return;
         }
       }
@@ -177,7 +180,7 @@ function SiliconAgeShell() {
           onStartNew={() => {
             setAtlasOpen(false);
             setDownloadsOpen(false);
-            engineRef.current?.startNewGame();
+            setChoosingParents(true);
           }}
           onContinue={(save) => {
             setAtlasOpen(false);
@@ -190,6 +193,8 @@ function SiliconAgeShell() {
           onOpenAtlas={() => setAtlasOpen(true)}
         />
       )}
+
+      {choosingParents && hud?.screen === 'title' && <ParentSelection onBack={() => setChoosingParents(false)} onBegin={(heritage: CharacterHeritage) => { setChoosingParents(false); engineRef.current?.startNewGame(heritage); }} />}
 
       {/* Active Gameplay HUD */}
       {hud && (hud.screen === 'playing' || hud.screen === 'paused') && (
