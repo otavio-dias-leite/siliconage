@@ -13,6 +13,7 @@ import {
   loadSharedLayeredAtlas,
 } from '../game/LayeredChibiActor';
 import { REGIONS } from '../game/WorldRegions';
+import type { FirebasePersonaPreset } from '../game/FirebasePersonas';
 import type {
   CharacterAppearance,
   CharacterSlotData,
@@ -22,6 +23,7 @@ import type {
 
 interface CharacterSelectScreenProps {
   slots: Array<CharacterSlotData | null>;
+  personas: FirebasePersonaPreset[];
   loading: boolean;
   accountLabel: string;
   isOnline: boolean;
@@ -32,6 +34,8 @@ interface CharacterSelectScreenProps {
     name: string,
     hairTone: HairTone,
     eyeTone: EyeTone,
+    armorId?: CharacterAppearance['armorId'],
+    weaponId?: CharacterAppearance['weaponId'],
   ) => Promise<void>;
   onOpenWorldMapForSlot: (slot: CharacterSlotData) => void;
   onDeleteSlot: (slotIndex: number) => Promise<void>;
@@ -112,6 +116,7 @@ function LayeredPreviewCanvas({
 
 export function CharacterSelectScreen({
   slots,
+  personas,
   loading,
   accountLabel,
   isOnline,
@@ -126,6 +131,9 @@ export function CharacterSelectScreen({
   const [charName, setCharName] = useState('');
   const [hairTone, setHairTone] = useState<HairTone>('obsidian');
   const [eyeTone, setEyeTone] = useState<EyeTone>('crimson');
+  const [armorId, setArmorId] = useState<CharacterAppearance['armorId']>('none');
+  const [weaponId, setWeaponId] = useState<CharacterAppearance['weaponId']>('gothic_sword');
+  const [selectedPersonaId, setSelectedPersonaId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -152,7 +160,7 @@ export function CharacterSelectScreen({
     setSaving(true);
     setError(null);
     try {
-      await onCreateCharacter(activeIndex, clean, hairTone, eyeTone);
+      await onCreateCharacter(activeIndex, clean, hairTone, eyeTone, armorId, weaponId);
       setCreating(false);
       setCharName('');
     } catch (err) {
@@ -279,8 +287,8 @@ export function CharacterSelectScreen({
                   appearance={{
                     hairTone,
                     eyeTone,
-                    armorId: 'none',
-                    weaponId: 'none',
+                    armorId,
+                    weaponId,
                   }}
                   size={180}
                 />
@@ -293,6 +301,37 @@ export function CharacterSelectScreen({
                 <h3 className="text-lg font-extrabold text-white">
                   Criar Personagem — Slot {activeIndex + 1}
                 </h3>
+
+                {personas.length > 0 && (
+                  <section className="w-full">
+                    <div className="flex items-center justify-between gap-2 mb-2">
+                      <span className="text-xs font-bold uppercase tracking-wider text-red-300">Modelos do Firebase</span>
+                      <span className="text-[10px] text-stone-500">{personas.length} disponíveis</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1">
+                      {personas.map((persona) => (
+                        <button
+                          key={persona.id}
+                          type="button"
+                          onClick={() => {
+                            setSelectedPersonaId(persona.id);
+                            setHairTone(persona.hairTone);
+                            setEyeTone(persona.eyeTone);
+                            setArmorId(persona.armorId);
+                            setWeaponId(persona.weaponId);
+                          }}
+                          className={`rounded border p-2 text-left transition-colors ${selectedPersonaId === persona.id ? 'border-red-400 bg-red-950/40 text-white' : 'border-stone-700 bg-stone-950 text-stone-300 hover:border-stone-500'}`}
+                        >
+                          <span className="block truncate text-xs font-bold">{persona.name}</span>
+                          <span className="mt-0.5 block truncate text-[10px] text-stone-500">{persona.description}</span>
+                          <span className="mt-1 block text-[9px] uppercase tracking-wide text-red-300">
+                            {persona.armorId === 'gothic_plate' ? 'Armadura gótica' : 'Sem armadura'}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
 
                 <div>
                   <label htmlFor="char-name-input" className="block text-xs font-bold text-stone-300 mb-1">
