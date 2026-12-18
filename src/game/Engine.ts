@@ -1383,7 +1383,17 @@ export class SiliconAgeEngine {
   }
 
   private updateRemoteActors(dt: number) {
-    for (const entry of this.remoteActors.values()) {
+    const now = performance.now();
+    for (const [uid, entry] of this.remoteActors) {
+      // A crashed/disconnected client may not get a chance to delete its Firestore
+      // presence document. Expire its avatar locally even if no new snapshot arrives.
+      if (now - entry.lastSeenMs > 15_000) {
+        this.scene.remove(entry.actor.group);
+        entry.actor.dispose();
+        this.remoteActors.delete(uid);
+        continue;
+      }
+
       const sameLocation = entry.location === this.location;
       entry.state.animTime += dt;
       const dx = entry.targetX - entry.state.x;
