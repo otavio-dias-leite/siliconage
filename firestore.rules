@@ -403,7 +403,8 @@ service cloud.firestore {
           && request.auth.token.email_verified == true
           && request.auth.token.email == 'o.otavio.dias.leite@gmail.com';
       }
-      allow get: if isWorldAdmin() && configId == 'live';
+      // Published world content is readable by every authenticated player; only the verified admin may write it.
+      allow get: if isSignedIn() && configId == 'live';
       allow list: if false;
       allow create, update: if isWorldAdmin()
         && configId == 'live'
