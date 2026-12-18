@@ -307,8 +307,6 @@ export async function deleteCharacterSlot(uid: string, slotIndex: number): Promi
  * Publishes live player transform, interior location, animation & exact held item to `world_presence/{uid}`.
  */
 let cachedWorldSessionId: string | null = null;
-let legacyPresenceMode = false;
-let legacyPresenceSlotIndex: number | null = null;
 function getWorldSessionId(): string {
   if (cachedWorldSessionId) return cachedWorldSessionId;
   // Keep this identifier in memory only: duplicated browser tabs can clone
@@ -369,85 +367,41 @@ export async function publishWorldPresence(
   },
 ): Promise<void> {
   const presence = await getWorldPresenceContext();
+  // Older production rules require document ID == authenticated UID and reject
+  // extra fields. Each browser tab has its own anonymous Firebase UID, so this
+  // legacy-compatible document still gives every online character a unique avatar.
   const presenceUid = presence.uid;
-  // Keep the stable account+slot key with the new rules. The authenticated
-  // presence identity is session-specific, not the Google account identity.
-  const playerId = `${uid}_slot_${slotIndex}`;
-  const path = `world_presence/${playerId}`;
-  const values = {
-    characterName: data.characterName.trim().slice(0, 24) || 'Viajante',
-    region: data.region,
-    location: data.location,
-    x: Math.max(-590, Math.min(2590, Number(data.x.toFixed(2)))),
-    y: Math.max(-90, Math.min(290, Number(data.y.toFixed(2)))),
-    z: Math.max(-590, Math.min(590, Number(data.z.toFixed(2)))),
-    facingAngle: Math.max(-9.9, Math.min(9.9, Number(data.facingAngle.toFixed(3)))),
-    animState: data.animState,
-    armorId: data.armorId,
-    weaponId: data.weaponId,
-    hairTone: data.hairTone,
-    eyeTone: data.eyeTone,
-    active: true,
-    updatedAt: serverTimestamp(),
-  };
-
-  const writeLegacyPresence = async () => {
-    // Older deployed rules only accept world_presence/{auth.uid} and the legacy
-    // field set. The per-session anonymous UID prevents same-account sessions
-    // from overwriting one another while those rules are still deployed.
-    await setDoc(doc(presence.firestore, 'world_presence', presenceUid), {
-      uid: presenceUid,
-      ...values,
-    });
-    legacyPresenceMode = true;
-    legacyPresenceSlotIndex = slotIndex;
-  };
-
-  if (legacyPresenceMode) {
-    try {
-      await writeLegacyPresence();
-      return;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `world_presence/${presenceUid}`);
-    }
-  }
+  const path = `world_presence/${presenceUid}`;
 
   try {
-    await setDoc(doc(presence.firestore, 'world_presence', playerId), {
+    await setDoc(doc(presence.firestore, 'world_presence', presenceUid), {
       uid: presenceUid,
-      playerId,
-      sessionId: getWorldSessionId(),
-      ...values,
+      characterName: data.characterName.trim().slice(0, 24) || 'Viajante',
+      region: data.region,
+      location: data.location,
+      x: Math.max(-590, Math.min(2590, Number(data.x.toFixed(2)))),
+      y: Math.max(-90, Math.min(290, Number(data.y.toFixed(2)))),
+      z: Math.max(-590, Math.min(590, Number(data.z.toFixed(2)))),
+      facingAngle: Math.max(-9.9, Math.min(9.9, Number(data.facingAngle.toFixed(3)))),
+      animState: data.animState,
+      armorId: data.armorId,
+      weaponId: data.weaponId,
+      hairTone: data.hairTone,
+      eyeTone: data.eyeTone,
+      active: true,
+      updatedAt: serverTimestamp(),
     });
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes('Missing or insufficient permissions')) {
-      try {
-        await writeLegacyPresence();
-        console.warn('Using per-session legacy world presence until Firestore rules are deployed.');
-        return;
-      } catch (legacyError) {
-        handleFirestoreError(legacyError, OperationType.WRITE, `world_presence/${presenceUid}`);
-      }
-    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
 export async function clearWorldPresence(uid: string, slotIndex: number): Promise<void> {
-  const playerId = `${uid}_slot_${slotIndex}`;
   try {
     const presence = await getWorldPresenceContext();
-    if (legacyPresenceMode) {
-      if (legacyPresenceSlotIndex === slotIndex) {
-        await deleteDoc(doc(presence.firestore, 'world_presence', presence.uid));
-        legacyPresenceSlotIndex = null;
-      }
-      return;
-    }
-    await deleteDoc(doc(presence.firestore, 'world_presence', playerId));
+    await deleteDoc(doc(presence.firestore, 'world_presence', presence.uid));
   } catch (error) {
-    console.warn('Could not clear world presence:', `world_presence/${playerId}`, error);
+    console.warn('Could not clear this session world presence:', error);
   }
 }
 
@@ -462,14 +416,12 @@ export function subscribeWorldPresence(
   let unsubscribe: Unsubscribe | null = null;
   let cancelled = false;
 
-  // Resolve the session-specific identity before subscribing so the current
-  // session is filtered without hiding another character from the same account.
   void getWorldPresenceContext()
     .then((presence) => {
       if (cancelled) return;
 
       const liveQuery = query(
-        collection(db, 'world_presence'),
+        collection(presence.firestore, 'world_presence'),
         where('active', '==', true),
         limit(100),
       );
@@ -481,15 +433,13 @@ export function subscribeWorldPresence(
           const remotes: RemotePlayerPresence[] = [];
           snapshot.forEach((docSnap) => {
             const d = docSnap.data();
-            const isOwnSession =
-              d.uid === presence.uid ||
-              (d.playerId === myPlayerId && d.uid === presence.uid);
-            const isOldOwnAccountRecord = !d.playerId && d.uid === myUid;
-            if (isOwnSession || isOldOwnAccountRecord) return;
+            // Ignore only this browser session and old records from this account.
+            if (d.uid === presence.uid) return;
+            if (!d.playerId && d.uid === myUid) return;
 
             const ts = d.updatedAt as Timestamp | null;
             const updatedMs = ts?.toMillis ? ts.toMillis() : now;
-            if (now - updatedMs > 120_000) return;
+            if (now - updatedMs > 20_000) return;
 
             remotes.push({
               uid: String(d.accountUid || d.uid),
@@ -519,7 +469,7 @@ export function subscribeWorldPresence(
       );
     })
     .catch((error) => {
-      console.error('Could not initialize multiplayer presence identity:', error);
+      console.error('Could not initialize multiplayer presence:', error);
       onPlayers([]);
     });
 
