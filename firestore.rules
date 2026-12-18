@@ -132,6 +132,7 @@ service cloud.firestore {
         && data.playerId is string
         && data.playerId == playerId
         && data.playerId.size() <= 180
+        && data.sessionId is string && data.sessionId.size() >= 8 && data.sessionId.size() <= 128
         && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 24
         && isValidRegion(data.region)
         && isValidLocation(data.location)
