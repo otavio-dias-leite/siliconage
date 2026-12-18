@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   computeCellRect,
+  computeHandSocket,
   computeOpaqueBounds,
   removeWhiteBackgroundFloodFill,
   selectArmorLayerPlacement,
@@ -54,24 +55,47 @@ test('removeWhiteBackgroundFloodFill removes exterior white while preserving enc
   assert.equal(bounds.maxY, 5);
 });
 
-test('selectChibiFrameSpec maps all 8 directions and animations to valid 4x4 unarmored cells', () => {
+test('selectChibiFrameSpec maps all 8 faces x 8 walk animation phases cleanly across walk8 and base sheets', () => {
   const dirs = ['S', 'SE', 'E', 'NE', 'N', 'NW', 'W', 'SW'] as const;
   const states = ['idle', 'walk', 'run', 'jump', 'fall', 'land', 'dash', 'attack'] as const;
 
   for (const dir of dirs) {
     for (const state of states) {
-      const spec = selectChibiFrameSpec(dir, state, 1.8, 0.7, 1, 0.4);
-      assert.ok(spec.row >= 0 && spec.row < 4, `row out of range for ${dir}/${state}`);
-      assert.ok(spec.col >= 0 && spec.col < 4, `col out of range for ${dir}/${state}`);
+      for (let step = 0; step < 8; step++) {
+        const gait = (step / 8) * Math.PI * 2;
+        const spec = selectChibiFrameSpec(dir, state, gait, 0.7, 1, 0.4);
+        assert.ok(spec.row >= 0 && spec.row < 4, `row out of range for ${dir}/${state}`);
+        assert.ok(spec.col >= 0 && spec.col < 4, `col out of range for ${dir}/${state}`);
+        assert.ok(spec.animPhase8 >= 0 && spec.animPhase8 < 8);
+      }
     }
   }
 
-  const rightIdle = selectChibiFrameSpec('E', 'idle', 0, 0, 1, 0);
-  const leftIdle = selectChibiFrameSpec('W', 'idle', 0, 0, 1, 0);
-  assert.equal(rightIdle.row, leftIdle.row);
-  assert.equal(rightIdle.col, leftIdle.col);
-  assert.equal(rightIdle.flipX, false);
-  assert.equal(leftIdle.flipX, true);
+  // Diagonal SE & Side E use the dedicated 8-dir walk sheet while mirrored W flips cleanly
+  const walkSE = selectChibiFrameSpec('SE', 'walk', 1.2, 0.5, 0, -1);
+  assert.equal(walkSE.sheet, 'walk8');
+  assert.equal(walkSE.row, 1);
+  assert.equal(walkSE.flipX, false);
+
+  const walkW = selectChibiFrameSpec('W', 'walk', 1.2, 0.5, 0, -1);
+  assert.equal(walkW.sheet, 'walk8');
+  assert.equal(walkW.row, 2);
+  assert.equal(walkW.flipX, true);
+});
+
+test('computeHandSocket locks items onto moving hand across all 8 faces and flips z-order when facing away', () => {
+  const dirs = ['S', 'SE', 'E', 'NE', 'N', 'NW', 'W', 'SW'] as const;
+  for (const dir of dirs) {
+    const idleSock = computeHandSocket(dir, 'idle', 0, 0.2, 0, -1);
+    const atkSock = computeHandSocket(dir, 'attack', 2, 0.2, 1, 0.5);
+    assert.ok(Number.isFinite(idleSock.x) && Number.isFinite(idleSock.y));
+    assert.ok(Number.isFinite(atkSock.rot));
+    assert.notEqual(idleSock.rot, atkSock.rot);
+  }
+
+  assert.equal(computeHandSocket('S', 'idle', 0, 0, 0, -1).zOrder, 'front');
+  assert.equal(computeHandSocket('E', 'walk', 2, 0, 0, -1).zOrder, 'front');
+  assert.equal(computeHandSocket('N', 'walk', 2, 0, 0, -1).zOrder, 'back');
 });
 
 test('selectArmorLayerPlacement orders cape behind body on front views and over back on N/NE/NW', () => {

@@ -69,7 +69,15 @@
         "weaponId": {
           "type": "string",
           "maxLength": 24,
-          "enum": ["none", "gothic_sword", "silicon_blade"]
+          "enum": [
+            "none",
+            "gothic_sword",
+            "silicon_blade",
+            "forge_hammer",
+            "silicon_staff",
+            "mead_mug",
+            "health_potion"
+          ]
         },
         "level": {
           "type": "number"
@@ -119,7 +127,7 @@
     },
     "WorldPresence": {
       "title": "WorldPresence",
-      "description": "Non-PII real-time multiplayer presence document allowing all online players to see each other in the same world.",
+      "description": "Non-PII real-time multiplayer presence document allowing all online players to see each other in the same world and interiors.",
       "type": "object",
       "properties": {
         "uid": {
@@ -135,6 +143,21 @@
           "type": "string",
           "maxLength": 24,
           "enum": ["meadow", "magma", "mountains", "beach"]
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 28,
+          "enum": [
+            "overworld",
+            "tavern",
+            "blacksmith",
+            "alchemist",
+            "house",
+            "train_meadow",
+            "train_magma",
+            "zeppelin_mountains",
+            "ship_beach"
+          ]
         },
         "x": {
           "type": "number"
@@ -161,7 +184,15 @@
         "weaponId": {
           "type": "string",
           "maxLength": 24,
-          "enum": ["none", "gothic_sword", "silicon_blade"]
+          "enum": [
+            "none",
+            "gothic_sword",
+            "silicon_blade",
+            "forge_hammer",
+            "silicon_staff",
+            "mead_mug",
+            "health_potion"
+          ]
         },
         "hairTone": {
           "type": "string",
@@ -185,6 +216,7 @@
         "uid",
         "characterName",
         "region",
+        "location",
         "x",
         "y",
         "z",
@@ -198,6 +230,157 @@
         "updatedAt"
       ]
     },
+    "WorldSlimeState": {
+      "title": "WorldSlimeState",
+      "description": "Shared live state for each elemental slime in the online world so combat impacts every connected player in real time.",
+      "type": "object",
+      "properties": {
+        "slimeId": {
+          "type": "string",
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 24,
+          "enum": ["meadow", "magma", "mountains", "beach"]
+        },
+        "hp": { "type": "number" },
+        "maxHp": { "type": "number" },
+        "respawnAtMs": { "type": "number" },
+        "lastHitByUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastHitByName": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "hitSeq": { "type": "number" },
+        "x": { "type": "number" },
+        "z": { "type": "number" },
+        "active": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "slimeId",
+        "region",
+        "hp",
+        "maxHp",
+        "respawnAtMs",
+        "lastHitByUid",
+        "lastHitByName",
+        "hitSeq",
+        "x",
+        "z",
+        "active",
+        "updatedAt"
+      ]
+    },
+    "WorldGlobalState": {
+      "title": "WorldGlobalState",
+      "description": "Shared persistent global world monument, tavern cheers, and total defeated slimes impacted by all online players.",
+      "type": "object",
+      "properties": {
+        "beaconColor": {
+          "type": "string",
+          "maxLength": 16,
+          "enum": ["cyan", "crimson", "amber", "emerald"]
+        },
+        "totalSlimesSlain": { "type": "number" },
+        "tavernCheersCount": { "type": "number" },
+        "lastHeroUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "lastHeroName": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "lastActionText": {
+          "type": "string",
+          "maxLength": 96
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "beaconColor",
+        "totalSlimesSlain",
+        "tavernCheersCount",
+        "lastHeroUid",
+        "lastHeroName",
+        "lastActionText",
+        "updatedAt"
+      ]
+    },
+    "WorldActionEvent": {
+      "title": "WorldActionEvent",
+      "description": "Shared live world action feed item (slime kills, tavern rounds, silicon beacon pulses, arrivals) visible to all players.",
+      "type": "object",
+      "properties": {
+        "actorUid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actorName": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "kind": {
+          "type": "string",
+          "maxLength": 24,
+          "enum": ["slime_kill", "tavern_round", "beacon_pulse", "player_join"]
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 24,
+          "enum": ["meadow", "magma", "mountains", "beach"]
+        },
+        "location": {
+          "type": "string",
+          "maxLength": 28,
+          "enum": [
+            "overworld",
+            "tavern",
+            "blacksmith",
+            "alchemist",
+            "house",
+            "train_meadow",
+            "train_magma",
+            "zeppelin_mountains",
+            "ship_beach"
+          ]
+        },
+        "x": { "type": "number" },
+        "z": { "type": "number" },
+        "message": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "accentHex": {
+          "type": "string",
+          "maxLength": 12
+        },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "actorUid",
+        "actorName",
+        "kind",
+        "region",
+        "location",
+        "x",
+        "z",
+        "message",
+        "accentHex",
+        "active",
+        "createdAt"
+      ]
+    },
     "CloudSaveSlot": {
       "title": "CloudSaveSlot",
       "description": "Legacy RPG cloud save slot retained for backwards compatibility.",
@@ -208,14 +391,8 @@
           "maxLength": 128,
           "pattern": "^[a-zA-Z0-9_\\-]+$"
         },
-        "slotName": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "region": {
-          "type": "string",
-          "maxLength": 64
-        },
+        "slotName": { "type": "string", "maxLength": 64 },
+        "region": { "type": "string", "maxLength": 64 },
         "level": { "type": "number" },
         "xp": { "type": "number" },
         "hp": { "type": "number" },
@@ -265,7 +442,19 @@
     },
     "/world_presence/{userId}": {
       "schema": { "$ref": "#/entities/WorldPresence" },
-      "description": "Live non-PII multiplayer presence for all online players in the shared world."
+      "description": "Live non-PII multiplayer presence for all online players in the shared world & interiors."
+    },
+    "/world_slimes/{slimeId}": {
+      "schema": { "$ref": "#/entities/WorldSlimeState" },
+      "description": "Live shared slime health & respawn state impacted in real time by all online players."
+    },
+    "/world_state/{stateId}": {
+      "schema": { "$ref": "#/entities/WorldGlobalState" },
+      "description": "Shared global world monument (Silicon Beacon), tavern cheers, and collective slime count."
+    },
+    "/world_events/{eventId}": {
+      "schema": { "$ref": "#/entities/WorldActionEvent" },
+      "description": "Shared live world action feed broadcasting player impact across the entire online world."
     }
   }
 }

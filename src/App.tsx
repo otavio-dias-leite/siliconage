@@ -4,22 +4,30 @@ import { AuthModal } from './components/AuthModal';
 import { CharacterSelectScreen } from './components/CharacterSelectScreen';
 import { FirstPersonWeaponOverlay } from './components/FirstPersonWeaponOverlay';
 import { Hud } from './components/Hud';
+import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { OptionsModal } from './components/OptionsModal';
 import { TitleScreen } from './components/TitleScreen';
 import { WorldMapScreen } from './components/WorldMapScreen';
 import {
   SiliconAgeEngine,
   type CharacterLiveSnapshot,
+  type WorldImpactPayload,
 } from './game/Engine';
 import {
   clearWorldPresence,
   deleteCharacterSlot,
   loadCharacterSlots,
+  publishWorldActionEvent,
+  publishWorldGlobalState,
   publishWorldPresence,
+  publishWorldSlimeState,
   saveCharacterSlot,
   signOutAccount,
   subscribeAuthChanges,
+  subscribeWorldActionEvents,
+  subscribeWorldGlobalState,
   subscribeWorldPresence,
+  subscribeWorldSlimes,
 } from './game/FirebaseMultiplayer';
 import { REGIONS } from './game/WorldRegions';
 import type {
@@ -29,9 +37,10 @@ import type {
   EyeTone,
   GamePhase,
   HairTone,
+  HeldItemId,
   HudState,
   RegionId,
-  WeaponId,
+  WorldSlimeSyncState,
 } from './game/types';
 
 const LOCAL_SLOTS_KEY = 'silicon_age_local_slots_v2';
@@ -62,9 +71,13 @@ const INITIAL_HUD: HudState = {
   level: 1,
   xp: 0,
   xpToNext: 100,
+  hp: 85,
+  maxHp: 100,
+  gold: 65,
   slimesDefeated: 0,
   region: 'meadow',
-  regionName: 'Pradaria Primária',
+  location: 'overworld',
+  locationLabel: 'Vila da Pradaria',
   inVehicle: false,
   vehicleLabel: '',
   inInfiniteSea: false,
@@ -74,14 +87,41 @@ const INITIAL_HUD: HudState = {
   cameraMode: 'third',
   armorId: 'none',
   weaponId: 'gothic_sword',
+  ownedItems: ['none', 'gothic_sword'],
+  ownedArmor: false,
   attackProgress: -1,
   isMoving: false,
   muted: false,
   dashReadyPct: 100,
   onlinePlayersCount: 1,
+  onlineRoster: [],
   isOnlineMode: false,
   playerX: 0,
   playerZ: 0,
+  nearbyPrompt: null,
+  activeNpcId: null,
+  quest: {
+    id: 'slime_hunt',
+    title: 'Caçada aos Slimes',
+    targetCount: 3,
+    progress: 0,
+    accepted: false,
+    completed: false,
+    rewardGold: 80,
+    rewardXp: 100,
+  },
+  worldGlobal: {
+    beaconColor: 'cyan',
+    totalSlimesSlain: 0,
+    tavernCheersCount: 0,
+    lastHeroUid: '',
+    lastHeroName: 'Mundo',
+    lastActionText: 'O Farol Silícico aguarda os viajantes.',
+    updatedAtMs: Date.now(),
+  },
+  worldFeed: [],
+  transitionFade: 0,
+  toastText: null,
 };
 
 export default function App() {
@@ -93,14 +133,12 @@ export default function App() {
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [mouseSensitivity, setMouseSensitivity] = useState(1.0);
 
-  // Auth & Account Character Slots state
   const [user, setUser] = useState<User | null>(null);
   const [guestMode, setGuestMode] = useState(false);
   const [slots, setSlots] = useState<Array<CharacterSlotData | null>>([null, null, null, null]);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [activeSlot, setActiveSlot] = useState<CharacterSlotData | null>(null);
 
-  // Refs for stable callbacks inside Three.js & timers without re-mounting WebGL!
   const userRef = useRef<User | null>(null);
   const guestRef = useRef(false);
   const activeSlotRef = useRef<CharacterSlotData | null>(null);
@@ -141,9 +179,51 @@ export default function App() {
 
     if (userRef.current && !guestRef.current) {
       void saveCharacterSlot(userRef.current.uid, updated, false).catch(() => {});
+      void publishWorldPresence(userRef.current.uid, {
+        characterName: snapshot.characterName,
+        region: snapshot.region,
+        location: snapshot.location,
+        x: snapshot.posX,
+        y: snapshot.posY,
+        z: snapshot.posZ,
+        facingAngle: snapshot.facingAngle,
+        animState: snapshot.animState,
+        armorId: snapshot.appearance.armorId,
+        weaponId: snapshot.appearance.weaponId,
+        hairTone: snapshot.appearance.hairTone,
+        eyeTone: snapshot.appearance.eyeTone,
+      }).catch(() => {});
     } else {
       saveLocalSlots(nextSlots);
     }
+  }, []);
+
+  const handleSlimesChanged = useCallback((changedSlimes: WorldSlimeSyncState[]) => {
+    const fbUser = userRef.current;
+    if (!fbUser || guestRef.current) return;
+    const charName = activeSlotRef.current?.name || 'Viajante';
+    for (const s of changedSlimes) {
+      void publishWorldSlimeState(fbUser.uid, charName, s).catch(() => {});
+    }
+  }, []);
+
+  const handleWorldImpact = useCallback((impact: WorldImpactPayload) => {
+    const fbUser = userRef.current;
+    if (!fbUser || guestRef.current) return;
+    const charName = activeSlotRef.current?.name || 'Viajante';
+    if (impact.nextGlobal) {
+      void publishWorldGlobalState(fbUser.uid, charName, impact.nextGlobal).catch(() => {});
+    }
+    void publishWorldActionEvent(fbUser.uid, {
+      actorName: charName,
+      kind: impact.kind,
+      region: impact.region,
+      location: impact.location,
+      x: impact.x,
+      z: impact.z,
+      message: impact.message,
+      accentHex: impact.accentHex,
+    }).catch(() => {});
   }, []);
 
   // Mount Three.js WebGL Engine ONCE!
@@ -151,16 +231,21 @@ export default function App() {
     const container = mountRef.current;
     if (!container) return;
 
-    const engine = new SiliconAgeEngine(container, (nextHud) => {
-      setHud(nextHud);
-      setPhaseState(nextHud.phase);
-    }, {
-      onProgressChange: (snap) => persistProgress(snap),
-      onOpenWorldMap: () => setPhase('worldmap'),
-    });
+    const engine = new SiliconAgeEngine(
+      container,
+      (nextHud) => {
+        setHud(nextHud);
+        setPhaseState(nextHud.phase);
+      },
+      {
+        onProgressChange: (snap) => persistProgress(snap),
+        onOpenWorldMap: () => setPhase('worldmap'),
+        onSlimesChanged: (slimes) => handleSlimesChanged(slimes),
+        onWorldImpact: (impact) => handleWorldImpact(impact),
+      },
+    );
     engineRef.current = engine;
 
-    // Support `?autostart=1` query parameter for automated verification straight into gameplay!
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
       const demoSlot: CharacterSlotData = {
@@ -188,13 +273,14 @@ export default function App() {
       engine.dispose();
       engineRef.current = null;
     };
-  }, [persistProgress, setPhase]);
+  }, [persistProgress, handleSlimesChanged, handleWorldImpact, setPhase]);
 
   // Real Firebase Auth Listener
   useEffect(() => {
     const unsub = subscribeAuthChanges((fbUser) => {
       setUser(fbUser);
       engineRef.current?.setOnlineMode(Boolean(fbUser));
+      engineRef.current?.setLocalUid(fbUser ? fbUser.uid : 'guest');
 
       if (fbUser) {
         setGuestMode(false);
@@ -209,7 +295,6 @@ export default function App() {
             setSlotsLoading(false);
           });
 
-        // If the user just logged in from the AuthModal, go straight to Character Slots!
         if (phaseRef.current === 'auth') {
           setPhase('characters');
         }
@@ -218,7 +303,7 @@ export default function App() {
     return () => unsub();
   }, [setPhase]);
 
-  // Real-time Online Multiplayer Presence (Firestore `world_presence` onSnapshot + throttled 1.2s heartbeat)
+  // FULL SHARED ONLINE WORLD SYNC (Players + Slimes + Global Monument + Live World Impact Feed!)
   useEffect(() => {
     if (!user || guestMode) {
       engineRef.current?.updateRemotePlayers([]);
@@ -229,12 +314,25 @@ export default function App() {
       engineRef.current?.updateRemotePlayers(remotes);
     });
 
+    const unsubSlimes = subscribeWorldSlimes((slimes) => {
+      engineRef.current?.applyRemoteSlimeStates(slimes);
+    });
+
+    const unsubGlobal = subscribeWorldGlobalState((globalState) => {
+      engineRef.current?.applyWorldGlobalState(globalState);
+    });
+
+    const unsubEvents = subscribeWorldActionEvents((events) => {
+      engineRef.current?.applyWorldFeedEvents(events);
+    });
+
     const interval = window.setInterval(() => {
       if (phaseRef.current !== 'playing' || !engineRef.current) return;
       const snap = engineRef.current.getCurrentCharacterSnapshot();
       void publishWorldPresence(user.uid, {
         characterName: snap.characterName,
         region: snap.region,
+        location: snap.location,
         x: snap.posX,
         y: snap.posY,
         z: snap.posZ,
@@ -245,7 +343,7 @@ export default function App() {
         hairTone: snap.appearance.hairTone,
         eyeTone: snap.appearance.eyeTone,
       }).catch(() => {});
-    }, 1200);
+    }, 1100);
 
     const onBeforeUnload = () => {
       void clearWorldPresence(user.uid);
@@ -254,18 +352,32 @@ export default function App() {
 
     return () => {
       unsubPresence();
+      unsubSlimes();
+      unsubGlobal();
+      unsubEvents();
       clearInterval(interval);
       window.removeEventListener('beforeunload', onBeforeUnload);
       void clearWorldPresence(user.uid);
     };
   }, [user, guestMode]);
 
-  // Handlers
+  const publishJoinArrival = (slot: CharacterSlotData) => {
+    if (!user || guestMode) return;
+    void publishWorldActionEvent(user.uid, {
+      actorName: slot.name,
+      kind: 'player_join',
+      region: slot.region,
+      location: 'overworld',
+      x: slot.posX,
+      z: slot.posZ,
+      message: `${slot.name} entrou no mundo (${REGIONS[slot.region].name})!`,
+      accentHex: '#38bdf8',
+    }).catch(() => {});
+  };
+
   const handlePlayFromTitle = () => {
     if (user || guestMode) {
-      if (guestMode && !user) {
-        setSlots(loadLocalSlots());
-      }
+      if (guestMode && !user) setSlots(loadLocalSlots());
       setPhase('characters');
     } else {
       setPhase('auth');
@@ -275,6 +387,7 @@ export default function App() {
   const handleContinueOffline = () => {
     setGuestMode(true);
     engineRef.current?.setOnlineMode(false);
+    engineRef.current?.setLocalUid('guest');
     setSlots(loadLocalSlots());
     setPhase('characters');
   };
@@ -292,7 +405,7 @@ export default function App() {
       hairTone,
       eyeTone,
       region: 'meadow',
-      armorId: 'none', // Always begins unarmored!
+      armorId: 'none',
       weaponId: 'gothic_sword',
       level: 1,
       xp: 0,
@@ -313,13 +426,13 @@ export default function App() {
       saveLocalSlots(nextSlots);
     }
 
-    // After creating a character, open the Huge World Map to pick arrival region & vehicle!
     setPhase('worldmap');
   };
 
   const handleContinueCharacter = (slot: CharacterSlotData) => {
     setActiveSlot(slot);
     engineRef.current?.loadCharacterIntoWorld(slot, false);
+    publishJoinArrival(slot);
   };
 
   const handleOpenMapForSlot = (slot: CharacterSlotData) => {
@@ -331,9 +444,7 @@ export default function App() {
     const nextSlots = [...slots];
     nextSlots[slotIndex] = null;
     setSlots(nextSlots);
-    if (activeSlot?.slotIndex === slotIndex) {
-      setActiveSlot(null);
-    }
+    if (activeSlot?.slotIndex === slotIndex) setActiveSlot(null);
     if (user && !guestMode) {
       await deleteCharacterSlot(user.uid, slotIndex);
     } else {
@@ -363,11 +474,11 @@ export default function App() {
       saveLocalSlots(nextSlots);
     }
 
-    // Spawn player INSIDE the chosen region's arrival transport (Train, Armored Train, Zeppelin, or Ship)!
     engineRef.current?.loadCharacterIntoWorld(updated, true);
+    publishJoinArrival(updated);
   };
 
-  const handleSetEquipment = (armorId: ArmorId, weaponId: WeaponId) => {
+  const handleSetEquipment = (armorId: ArmorId, weaponId: HeldItemId) => {
     engineRef.current?.setEquipment(armorId, weaponId);
   };
 
@@ -381,9 +492,7 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
-    if (user) {
-      await signOutAccount().catch(() => {});
-    }
+    if (user) await signOutAccount().catch(() => {});
     setUser(null);
     setGuestMode(false);
     setActiveSlot(null);
@@ -400,10 +509,8 @@ export default function App() {
 
   return (
     <div className="relative w-full h-full overflow-hidden">
-      {/* Persistent Full-Viewport 2.5D Three.js Canvas */}
       <div ref={mountRef} className="w-full h-full" />
 
-      {/* Title Screen: Jogar, Opções, Sair */}
       {phase === 'title' && (
         <TitleScreen
           onPlay={handlePlayFromTitle}
@@ -413,7 +520,6 @@ export default function App() {
         />
       )}
 
-      {/* Account Login / Registration (Google + Email & Password + Guest) */}
       {phase === 'auth' && (
         <AuthModal
           onBack={() => setPhase('title')}
@@ -421,7 +527,6 @@ export default function App() {
         />
       )}
 
-      {/* 4 Account Character Slots (All start empty; left/right carousel + unarmored creation) */}
       {phase === 'characters' && (
         <CharacterSelectScreen
           slots={slots}
@@ -436,7 +541,6 @@ export default function App() {
         />
       )}
 
-      {/* Fullscreen Illustrated World Map with Trem, Trem Blindado, Zepelim & Navio */}
       {phase === 'worldmap' && activeSlot && (
         <WorldMapScreen
           characterName={activeSlot.name}
@@ -446,7 +550,6 @@ export default function App() {
         />
       )}
 
-      {/* Active Gameplay: 1st-Person Weapon Viewmodel Overlay + HUD */}
       {phase === 'playing' && (
         <>
           <FirstPersonWeaponOverlay
@@ -465,6 +568,7 @@ export default function App() {
             }}
             onSetCameraMode={handleSetCameraMode}
             onSetEquipment={handleSetEquipment}
+            onInteractNearby={() => engineRef.current?.interactNearby()}
             onOpenWorldMap={() => setPhase('worldmap')}
             onTogglePause={() => engineRef.current?.togglePause()}
             onToggleMute={() => engineRef.current?.toggleMute()}
@@ -474,10 +578,27 @@ export default function App() {
             onTouchDash={() => engineRef.current?.triggerTouchDash()}
             onTouchAttack={() => engineRef.current?.triggerTouchAttack()}
           />
+          <NpcDialogueModal
+            npcId={hud.activeNpcId}
+            gold={hud.gold}
+            hp={hud.hp}
+            maxHp={hud.maxHp}
+            ownedItems={hud.ownedItems}
+            ownedArmor={hud.ownedArmor}
+            equippedItem={hud.weaponId}
+            quest={hud.quest}
+            isOnlineMode={hud.isOnlineMode}
+            onClose={() => engineRef.current?.closeNpcDialogue()}
+            onBuyOrEquipItem={(itemId) => engineRef.current?.buyOrEquipItem(itemId)}
+            onBuyArmor={() => engineRef.current?.buyOrToggleArmor()}
+            onDrinkTavernMead={() => engineRef.current?.drinkTavernMead()}
+            onPayTavernWorldRound={() => engineRef.current?.payTavernWorldRound()}
+            onAcceptOrClaimQuest={() => engineRef.current?.acceptOrClaimQuest()}
+            onOpenWorldMap={() => setPhase('worldmap')}
+          />
         </>
       )}
 
-      {/* Pause Overlay */}
       {phase === 'paused' && (
         <div
           className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4"
@@ -490,7 +611,7 @@ export default function App() {
               Pausado
             </h2>
             <p className="mt-1 text-xs text-stone-400">
-              {hud.characterName} · {hud.regionName}
+              {hud.characterName} · {hud.locationLabel}
             </p>
             <div className="mt-5 flex flex-col gap-2.5">
               <button
@@ -533,7 +654,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Clean Exit Screen (replaces window.close safely in web/iframe) */}
       {phase === 'exited' && (
         <div
           className="fixed inset-0 z-40 flex items-center justify-center bg-[#121018]/95 p-6"
@@ -555,7 +675,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Shared Options Modal */}
       <OptionsModal
         open={optionsOpen}
         muted={hud.muted}

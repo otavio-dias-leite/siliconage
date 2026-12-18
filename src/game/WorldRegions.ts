@@ -1,4 +1,12 @@
-import type { CameraMode, RegionId, TransportType } from './types';
+import type {
+  BeaconColorId,
+  CameraMode,
+  InteriorId,
+  LocationId,
+  NpcDefinition,
+  RegionId,
+  TransportType,
+} from './types';
 
 export interface RegionDefinition {
   id: RegionId;
@@ -9,11 +17,12 @@ export interface RegionDefinition {
   slimeName: string;
   centerX: number;
   centerZ: number;
-  /** Spawn inside the transport cabin/deck (player walks down the ramp to disembark!) */
+  /** Exterior disembark spot right outside this region's 2D vehicle doorway */
   spawnX: number;
   spawnZ: number;
   spawnFacing: number;
-  /** Map pin percentage on the 16:9 illustrated world_map_continent */
+  /** Interior pocket ID for this region's arrival vehicle */
+  vehicleInteriorId: InteriorId;
   mapLeftPct: number;
   mapTopPct: number;
   accentHex: string;
@@ -25,27 +34,40 @@ export const WORLD_HALF_SIZE = 210;
 export const SEA_LEVEL = -0.85;
 export const COAST_START_RADIUS = 152;
 export const COAST_END_RADIUS = 178;
-/**
- * Beyond this distance into the open infinite ocean, the player is subtly teleported
- * radially inward by exactly `SEA_TREADMILL_STEP` (an exact integer multiple of the seamless
- * ocean wave texture UV tile!) in lockstep with the camera so the ocean feels truly endless.
- */
 export const SEA_TREADMILL_RADIUS = 208;
 export const SEA_TREADMILL_STEP = 16;
+
+export const PLAZA_BEACON = {
+  x: 0,
+  z: 7.8,
+  radius: 1.05,
+  interactRadius: 3.6,
+};
+
+export const BEACON_PALETTE: Record<
+  BeaconColorId,
+  { label: string; hex: string; num: number }
+> = {
+  cyan: { label: 'Silício Ciano', hex: '#22d3ee', num: 0x22d3ee },
+  crimson: { label: 'Carmesim Gótico', hex: '#ef4444', num: 0xef4444 },
+  amber: { label: 'Ouro da Taverna', hex: '#f59e0b', num: 0xf59e0b },
+  emerald: { label: 'Esmeralda Viva', hex: '#34d399', num: 0x34d399 },
+};
 
 export const REGIONS: Record<RegionId, RegionDefinition> = {
   meadow: {
     id: 'meadow',
-    name: 'Pradaria Primária',
-    subtitle: 'Campos verdes e estação ferroviária central',
+    name: 'Vila da Pradaria',
+    subtitle: 'Taverna, Ferraria, Alquimista e Estação Central',
     transport: 'train',
     transportName: 'Trem da Pradaria',
     slimeName: 'Slime da Pradaria',
     centerX: 0,
     centerZ: 0,
     spawnX: 0,
-    spawnZ: -1.2,
+    spawnZ: 0.2,
     spawnFacing: 0,
+    vehicleInteriorId: 'train_meadow',
     mapLeftPct: 33,
     mapTopPct: 61,
     accentHex: '#4ead4a',
@@ -62,8 +84,9 @@ export const REGIONS: Record<RegionId, RegionDefinition> = {
     centerX: 112,
     centerZ: -88,
     spawnX: 112,
-    spawnZ: -89.2,
+    spawnZ: -87.5,
     spawnFacing: 0,
+    vehicleInteriorId: 'train_magma',
     mapLeftPct: 69,
     mapTopPct: 31,
     accentHex: '#f95826',
@@ -80,8 +103,9 @@ export const REGIONS: Record<RegionId, RegionDefinition> = {
     centerX: -112,
     centerZ: -88,
     spawnX: -112,
-    spawnZ: -89.5,
+    spawnZ: -87.5,
     spawnFacing: 0,
+    vehicleInteriorId: 'zeppelin_mountains',
     mapLeftPct: 16,
     mapTopPct: 27,
     accentHex: '#63d2d8',
@@ -98,8 +122,9 @@ export const REGIONS: Record<RegionId, RegionDefinition> = {
     centerX: 86,
     centerZ: 98,
     spawnX: 86,
-    spawnZ: 96.5,
+    spawnZ: 98.5,
     spawnFacing: 0,
+    vehicleInteriorId: 'ship_beach',
     mapLeftPct: 66,
     mapTopPct: 66,
     accentHex: '#22b3e3',
@@ -119,7 +144,7 @@ export interface CircleObstacle {
   x: number;
   z: number;
   radius: number;
-  kind: 'boulder' | 'mountain_boulder' | 'spire' | 'palm';
+  kind: 'oak_tree' | 'spire' | 'palm';
   scale: number;
 }
 
@@ -130,105 +155,564 @@ export interface BoxCollider2D {
   maxZ: number;
 }
 
+export interface OverworldStructureDef {
+  id: InteriorId;
+  name: string;
+  enterLabel: string;
+  sheet: 'buildings' | 'vehicles';
+  col: number;
+  row: number;
+  x: number;
+  z: number;
+  spriteW: number;
+  spriteH: number;
+  /** Solid 2D footprint box so players smoothly walk around the illustrated facade */
+  collider: BoxCollider2D;
+  /** Glowing doorway trigger right in front of the 2D painted door */
+  doorX: number;
+  doorZ: number;
+  doorRadius: number;
+  /** Where player reappears outside after exiting the interior */
+  returnX: number;
+  returnZ: number;
+  region: RegionId;
+  isVehicle: boolean;
+}
+
 /**
- * Deterministic 1:1 obstacle definitions shared by BOTH `ContinentWorld` 3D mesh builders
- * AND `resolveWorldCollisions` physics so every visible boulder, obsidian spire, and palm
- * trunk has an exact solid collision footprint!
+ * ALL overworld buildings & vehicles are hand-drawn 2D sprites on the 3D ground!
+ * Stepping up to any doorway and pressing [E] teleports seamlessly into its separate Interior Pocket!
+ */
+export const OVERWORLD_STRUCTURES: OverworldStructureDef[] = [
+  // --- Village Buildings around Pradaria Plaza ---
+  {
+    id: 'tavern',
+    name: 'Taverna do Silício (Bar)',
+    enterLabel: 'Entrar na Taverna',
+    sheet: 'buildings',
+    col: 0,
+    row: 0,
+    x: -12.5,
+    z: 6.5,
+    spriteW: 11.4,
+    spriteH: 9.2,
+    collider: { minX: -16.8, maxX: -8.2, minZ: 4.5, maxZ: 7.4 },
+    doorX: -12.5,
+    doorZ: 8.6,
+    doorRadius: 3.1,
+    returnX: -12.5,
+    returnZ: 9.8,
+    region: 'meadow',
+    isVehicle: false,
+  },
+  {
+    id: 'blacksmith',
+    name: 'Ferraria de Hilda',
+    enterLabel: 'Entrar na Ferraria',
+    sheet: 'buildings',
+    col: 1,
+    row: 0,
+    x: 12.5,
+    z: 6.5,
+    spriteW: 11.4,
+    spriteH: 9.2,
+    collider: { minX: 8.2, maxX: 16.8, minZ: 4.5, maxZ: 7.4 },
+    doorX: 12.5,
+    doorZ: 8.6,
+    doorRadius: 3.1,
+    returnX: 12.5,
+    returnZ: 9.8,
+    region: 'meadow',
+    isVehicle: false,
+  },
+  {
+    id: 'alchemist',
+    name: 'Empório Alquímico',
+    enterLabel: 'Entrar no Alquimista',
+    sheet: 'buildings',
+    col: 1,
+    row: 1,
+    x: -14.5,
+    z: -7.5,
+    spriteW: 10.6,
+    spriteH: 8.8,
+    collider: { minX: -18.5, maxX: -10.5, minZ: -9.5, maxZ: -6.6 },
+    doorX: -14.5,
+    doorZ: -5.4,
+    doorRadius: 3.0,
+    returnX: -14.5,
+    returnZ: -4.2,
+    region: 'meadow',
+    isVehicle: false,
+  },
+  {
+    id: 'house',
+    name: 'Casa do Viajante',
+    enterLabel: 'Entrar na Casa',
+    sheet: 'buildings',
+    col: 0,
+    row: 1,
+    x: 14.5,
+    z: -7.5,
+    spriteW: 10.4,
+    spriteH: 8.6,
+    collider: { minX: 10.6, maxX: 18.4, minZ: -9.5, maxZ: -6.6 },
+    doorX: 14.5,
+    doorZ: -5.4,
+    doorRadius: 3.0,
+    returnX: 14.5,
+    returnZ: -4.2,
+    region: 'meadow',
+    isVehicle: false,
+  },
+
+  // --- 4 Regional 2D Arrival Vehicles ---
+  {
+    id: 'train_meadow',
+    name: 'Trem da Pradaria',
+    enterLabel: 'Embarcar no Trem',
+    sheet: 'vehicles',
+    col: 0,
+    row: 0,
+    x: 0,
+    z: -6.5,
+    spriteW: 12.2,
+    spriteH: 7.8,
+    collider: { minX: -5.2, maxX: 5.2, minZ: -8.3, maxZ: -5.5 },
+    doorX: 0,
+    doorZ: -4.1,
+    doorRadius: 3.2,
+    returnX: -3.2,
+    returnZ: -2.2,
+    region: 'meadow',
+    isVehicle: true,
+  },
+  {
+    id: 'train_magma',
+    name: 'Trem Blindado',
+    enterLabel: 'Embarcar no Trem Blindado',
+    sheet: 'vehicles',
+    col: 1,
+    row: 0,
+    x: 112,
+    z: -94,
+    spriteW: 12.4,
+    spriteH: 7.8,
+    collider: { minX: 106.8, maxX: 117.2, minZ: -95.8, maxZ: -93.0 },
+    doorX: 112,
+    doorZ: -91.6,
+    doorRadius: 3.2,
+    returnX: 112,
+    returnZ: -89.2,
+    region: 'magma',
+    isVehicle: true,
+  },
+  {
+    id: 'zeppelin_mountains',
+    name: 'Zepelim dos Ventos',
+    enterLabel: 'Embarcar no Zepelim',
+    sheet: 'vehicles',
+    col: 0,
+    row: 1,
+    x: -112,
+    z: -94,
+    spriteW: 13.0,
+    spriteH: 9.2,
+    collider: { minX: -117.4, maxX: -106.6, minZ: -95.8, maxZ: -93.0 },
+    doorX: -112,
+    doorZ: -91.6,
+    doorRadius: 3.2,
+    returnX: -112,
+    returnZ: -89.2,
+    region: 'mountains',
+    isVehicle: true,
+  },
+  {
+    id: 'ship_beach',
+    name: 'Navio de Cristal',
+    enterLabel: 'Embarcar no Navio',
+    sheet: 'vehicles',
+    col: 1,
+    row: 1,
+    x: 86,
+    z: 92,
+    spriteW: 12.8,
+    spriteH: 9.2,
+    collider: { minX: 80.6, maxX: 91.4, minZ: 90.2, maxZ: 93.0 },
+    doorX: 86,
+    doorZ: 94.6,
+    doorRadius: 3.2,
+    returnX: 86,
+    returnZ: 96.8,
+    region: 'beach',
+    isVehicle: true,
+  },
+];
+
+export interface InteriorDefinition {
+  id: InteriorId;
+  name: string;
+  subtitle: string;
+  exitLabel: string;
+  pocketX: number;
+  pocketZ: number;
+  halfW: number;
+  halfD: number;
+  spawnX: number;
+  spawnZ: number;
+  exitDoorX: number;
+  exitDoorZ: number;
+  floorHex: number;
+  wallHex: number;
+  skyHex: number;
+  returnRegion: RegionId;
+  returnX: number;
+  returnZ: number;
+  isVehicle: boolean;
+  hasBarCounter: boolean;
+}
+
+const INTERIOR_SPECS: Array<{
+  id: InteriorId;
+  name: string;
+  subtitle: string;
+  exitLabel: string;
+  halfW: number;
+  halfD: number;
+  floorHex: number;
+  wallHex: number;
+  skyHex: number;
+  hasBarCounter: boolean;
+}> = [
+  {
+    id: 'tavern',
+    name: 'Interior · Taverna do Silício',
+    subtitle: 'Bar de Bram · Bebidas, Missões e Brindes Globais',
+    exitLabel: 'Sair para a Vila',
+    halfW: 10.5,
+    halfD: 7.5,
+    floorHex: 0x5c3c24,
+    wallHex: 0x2c1b15,
+    skyHex: 0x1b1210,
+    hasBarCounter: true,
+  },
+  {
+    id: 'blacksmith',
+    name: 'Interior · Ferraria de Hilda',
+    subtitle: 'Forja de Armas Silícicas e Armaduras Góticas',
+    exitLabel: 'Sair para a Vila',
+    halfW: 9.0,
+    halfD: 7.0,
+    floorHex: 0x3b3736,
+    wallHex: 0x261d1c,
+    skyHex: 0x191314,
+    hasBarCounter: false,
+  },
+  {
+    id: 'alchemist',
+    name: 'Interior · Empório Alquímico',
+    subtitle: 'Elixires, Cajados e Segredos da Era do Silício',
+    exitLabel: 'Sair para a Vila',
+    halfW: 9.0,
+    halfD: 7.0,
+    floorHex: 0x343144,
+    wallHex: 0x1e1a2e,
+    skyHex: 0x131120,
+    hasBarCounter: false,
+  },
+  {
+    id: 'house',
+    name: 'Interior · Casa do Viajante',
+    subtitle: 'Abrigo acolhedor para descansar',
+    exitLabel: 'Sair para a Vila',
+    halfW: 8.5,
+    halfD: 6.5,
+    floorHex: 0x6a492e,
+    wallHex: 0x35251a,
+    skyHex: 0x1d1612,
+    hasBarCounter: false,
+  },
+  {
+    id: 'train_meadow',
+    name: 'Vagão · Trem da Pradaria',
+    subtitle: 'Estação da Vila da Pradaria · Desembarque pela porta',
+    exitLabel: 'Desembarcar na Pradaria',
+    halfW: 9.5,
+    halfD: 5.5,
+    floorHex: 0x5a3e28,
+    wallHex: 0x2f201a,
+    skyHex: 0x181316,
+    hasBarCounter: false,
+  },
+  {
+    id: 'train_magma',
+    name: 'Vagão · Trem Blindado',
+    subtitle: 'Estação Vulcânica · Desembarque na Região de Magma',
+    exitLabel: 'Desembarcar no Magma',
+    halfW: 9.5,
+    halfD: 5.5,
+    floorHex: 0x3f3230,
+    wallHex: 0x281918,
+    skyHex: 0x1c1010,
+    hasBarCounter: false,
+  },
+  {
+    id: 'zeppelin_mountains',
+    name: 'Cabine · Zepelim dos Ventos',
+    subtitle: 'Ancoradouro Celeste · Desembarque nas Montanhas',
+    exitLabel: 'Desembarcar nas Montanhas',
+    halfW: 9.5,
+    halfD: 5.8,
+    floorHex: 0x684b31,
+    wallHex: 0x29323d,
+    skyHex: 0x161f29,
+    hasBarCounter: false,
+  },
+  {
+    id: 'ship_beach',
+    name: 'Convés · Navio de Cristal',
+    subtitle: 'Cais da Praia · Desembarque na Praia de Cristal',
+    exitLabel: 'Desembarcar na Praia',
+    halfW: 9.5,
+    halfD: 6.0,
+    floorHex: 0x735234,
+    wallHex: 0x233342,
+    skyHex: 0x13202c,
+    hasBarCounter: false,
+  },
+];
+
+export const INTERIORS: Record<InteriorId, InteriorDefinition> = (() => {
+  const map = {} as Record<InteriorId, InteriorDefinition>;
+  INTERIOR_SPECS.forEach((spec, idx) => {
+    const struct = OVERWORLD_STRUCTURES.find((s) => s.id === spec.id)!;
+    const pocketX = 1200 + idx * 140;
+    const pocketZ = 0;
+    map[spec.id] = {
+      ...spec,
+      pocketX,
+      pocketZ,
+      spawnX: pocketX,
+      spawnZ: pocketZ + spec.halfD - 2.6,
+      exitDoorX: pocketX,
+      exitDoorZ: pocketZ + spec.halfD - 0.9,
+      returnRegion: struct.region,
+      returnX: struct.returnX,
+      returnZ: struct.returnZ,
+      isVehicle: struct.isVehicle,
+    };
+  });
+  return map;
+})();
+
+export const INTERIOR_LIST: InteriorDefinition[] = Object.values(INTERIORS);
+
+/**
+ * Interactive 2D Chibi NPCs — EVERY NPC holds a 100% hand-locked 2D item!
+ */
+export const WORLD_NPCS: NpcDefinition[] = [
+  {
+    id: 'bram_tavern',
+    name: 'Bram',
+    title: 'Taverneiro',
+    role: 'barkeep',
+    location: 'tavern',
+    x: INTERIORS.tavern.pocketX,
+    z: INTERIORS.tavern.pocketZ - 2.6,
+    heldItem: 'mead_mug',
+    greeting:
+      'Bem-vindo à Taverna do Silício! Quer um Hidromel gelado, pagar uma rodada pro servidor inteiro ou aceitar uma caçada?',
+    loreLine:
+      'Dizem que os nanorrobôs antigos ainda brilham no Farol da praça lá fora.',
+  },
+  {
+    id: 'hilda_smith',
+    name: 'Hilda',
+    title: 'Ferreira Gótica',
+    role: 'blacksmith',
+    location: 'blacksmith',
+    x: INTERIORS.blacksmith.pocketX,
+    z: INTERIORS.blacksmith.pocketZ - 2.4,
+    heldItem: 'forge_hammer',
+    greeting:
+      'Aço escuro e silício puro! Se quiser sobreviver aos slimes de magma, equipe uma lâmina ou armadura de verdade.',
+    loreLine:
+      'Forjei meu martelo com placas de servidores ancestrais que caíram do céu.',
+  },
+  {
+    id: 'orin_alchemist',
+    name: 'Mestre Orin',
+    title: 'Alquimista Silícico',
+    role: 'alchemist',
+    location: 'alchemist',
+    x: INTERIORS.alchemist.pocketX,
+    z: INTERIORS.alchemist.pocketZ - 2.4,
+    heldItem: 'health_potion',
+    greeting:
+      'A magia que chamam de alquimia nada mais é que nanotecnologia esquecida. Precisa de poções ou um cajado?',
+    loreLine:
+      'Cada jogador que pulsa o Farol Silícico altera a ressonância de todo o continente.',
+  },
+  {
+    id: 'vargas_village',
+    name: 'Vargas',
+    title: 'Condutor Chefe',
+    role: 'conductor',
+    location: 'overworld',
+    x: 5.4,
+    z: -3.0,
+    heldItem: 'silicon_staff',
+    greeting:
+      'Todos os trens, zepelim e navios estão operando! Quer embarcar para outra região do continente?',
+    loreLine:
+      'A vila é ponto de encontro de todos os viajantes conectados no mundo.',
+  },
+  {
+    id: 'vargas_train_meadow',
+    name: 'Vargas',
+    title: 'Condutor do Trem',
+    role: 'conductor',
+    location: 'train_meadow',
+    x: INTERIORS.train_meadow.pocketX - 2.4,
+    z: INTERIORS.train_meadow.pocketZ - 1.4,
+    heldItem: 'gothic_sword',
+    greeting:
+      'Chegamos à Vila da Pradaria! Saia pela porta iluminada ao sul para desembarcar, ou escolha outro destino no mapa.',
+    loreLine: 'A Taverna de Bram e a Ferraria de Hilda ficam logo na praça central.',
+  },
+  {
+    id: 'vargas_train_magma',
+    name: 'Vargas',
+    title: 'Condutor Blindado',
+    role: 'conductor',
+    location: 'train_magma',
+    x: INTERIORS.train_magma.pocketX - 2.4,
+    z: INTERIORS.train_magma.pocketZ - 1.4,
+    heldItem: 'gothic_sword',
+    greeting:
+      'Chegamos à Região de Magma! Cuidado com os Slimes de Fogo lá fora — ou viaje de volta pelo Mapa do Mundo.',
+    loreLine: 'As torres de obsidiana pulsam com calor vulcânico.',
+  },
+  {
+    id: 'vargas_zeppelin',
+    name: 'Vargas',
+    title: 'Piloto do Zepelim',
+    role: 'conductor',
+    location: 'zeppelin_mountains',
+    x: INTERIORS.zeppelin_mountains.pocketX - 2.4,
+    z: INTERIORS.zeppelin_mountains.pocketZ - 1.4,
+    heldItem: 'silicon_staff',
+    greeting:
+      'Ancorados nas Montanhas do Vento! Desembarque pela escotilha ao sul ou abra o Mapa do Mundo.',
+    loreLine: 'Os Slimes de Vento saltam alto entre os pinheiros nevados.',
+  },
+  {
+    id: 'vargas_ship',
+    name: 'Vargas',
+    title: 'Capitão do Navio',
+    role: 'conductor',
+    location: 'ship_beach',
+    x: INTERIORS.ship_beach.pocketX - 2.4,
+    z: INTERIORS.ship_beach.pocketZ - 1.4,
+    heldItem: 'gothic_sword',
+    greeting:
+      'Atracamos na Praia de Cristal! Desembarque pela prancha ao sul e explore o Mar Infinito sem limites.',
+    loreLine: 'Quem nada além da costa descobre o oceano eterno.',
+  },
+];
+
+/**
+ * Deterministic 2D nature props around the 4 biomes (kept clear of the central Meadow Village plaza!).
  */
 export const WORLD_CIRCLE_OBSTACLES: CircleObstacle[] = (() => {
   const list: CircleObstacle[] = [];
 
-  // 10 Meadow granite boulders + 10 Mountain granite boulders
-  for (let i = 0; i < 20; i++) {
-    const isMnt = i >= 10;
-    const hub = isMnt ? REGIONS.mountains : REGIONS.meadow;
-    const ang = ((i % 10) / 10) * Math.PI * 2 + 0.3;
-    const dist = 24 + (i % 3) * 14;
-    const x = hub.centerX + Math.cos(ang) * dist;
-    const z = hub.centerZ + Math.sin(ang) * dist;
-    const sc = isMnt ? 1.4 + (i % 3) * 0.55 : 0.85 + (i % 3) * 0.4;
+  // 14 Meadow 2D Emerald Oak Trees outside the Village Plaza (dist >= 27)
+  for (let i = 0; i < 14; i++) {
+    const ang = (i / 14) * Math.PI * 2 + 0.22;
+    const dist = 28 + (i % 3) * 14;
+    const x = REGIONS.meadow.centerX + Math.cos(ang) * dist;
+    const z = REGIONS.meadow.centerZ + Math.sin(ang) * dist;
     list.push({
       x,
       z,
-      radius: sc * 1.95,
-      kind: isMnt ? 'mountain_boulder' : 'boulder',
-      scale: sc,
+      radius: 0.95,
+      kind: 'oak_tree',
+      scale: 0.95 + (i % 3) * 0.18,
     });
   }
 
-  // 10 Magma glowing obsidian spires
+  // 10 Mountain 2D Pine/Oak Trees
   for (let i = 0; i < 10; i++) {
-    const ang = (i / 10) * Math.PI * 2;
-    const dist = 24 + (i % 3) * 14;
-    const x = REGIONS.magma.centerX + Math.cos(ang) * dist;
-    const z = REGIONS.magma.centerZ + Math.sin(ang) * dist;
-    const sc = 0.8 + (i % 3) * 0.45;
+    const ang = (i / 10) * Math.PI * 2 + 0.4;
+    const dist = 22 + (i % 3) * 14;
+    const x = REGIONS.mountains.centerX + Math.cos(ang) * dist;
+    const z = REGIONS.mountains.centerZ + Math.sin(ang) * dist;
     list.push({
       x,
       z,
-      radius: sc * 2.1,
+      radius: 0.95,
+      kind: 'oak_tree',
+      scale: 1.0 + (i % 3) * 0.22,
+    });
+  }
+
+  // 10 Magma 2D Obsidian Spires
+  for (let i = 0; i < 10; i++) {
+    const ang = (i / 10) * Math.PI * 2 + 0.18;
+    const dist = 22 + (i % 3) * 14;
+    const x = REGIONS.magma.centerX + Math.cos(ang) * dist;
+    const z = REGIONS.magma.centerZ + Math.sin(ang) * dist;
+    const sc = 0.95 + (i % 3) * 0.25;
+    list.push({
+      x,
+      z,
+      radius: sc * 1.35,
       kind: 'spire',
       scale: sc,
     });
   }
 
-  // 9 Coastal palm trees (solid trunk footprint)
-  for (let i = 0; i < 9; i++) {
-    const ang = (i / 9) * Math.PI * 1.4 - 2.3;
-    const dist = 19 + (i % 3) * 9;
+  // 10 Beach 2D Coastal Palm Trees
+  for (let i = 0; i < 10; i++) {
+    const ang = (i / 10) * Math.PI * 1.55 - 2.35;
+    const dist = 20 + (i % 3) * 10;
     const x = REGIONS.beach.centerX + Math.cos(ang) * dist;
     const z = REGIONS.beach.centerZ + Math.sin(ang) * dist;
     list.push({
       x,
       z,
-      radius: 0.65,
+      radius: 0.72,
       kind: 'palm',
-      scale: 1,
+      scale: 0.95 + (i % 2) * 0.15,
     });
   }
 
   return list;
 })();
 
-/**
- * Exact 2D solid wall boxes for ALL 4 arrival vehicles (`Trem`, `Trem Blindado`, `Zepelim`, `Navio`):
- * Back wall, Left wall, Right wall, Front-Left & Front-Right walls (leaving the wide central doorway
- * `dx in [-2.05, 2.05]` and the boarding ramp `dz in [2.2, 7.6]` completely walkable!) plus ramp rails.
- */
-export const VEHICLE_WALL_COLLIDERS: BoxCollider2D[] = (() => {
-  const boxes: BoxCollider2D[] = [];
-  for (const r of REGION_LIST) {
-    const cx = r.centerX;
-    const cz = r.centerZ;
-    // Back wall (-Z)
-    boxes.push({ minX: cx - 5.9, maxX: cx + 5.9, minZ: cz - 3.65, maxZ: cz - 3.15 });
-    // Left wall (-X)
-    boxes.push({ minX: cx - 5.9, maxX: cx - 5.4, minZ: cz - 3.65, maxZ: cz + 2.35 });
-    // Right wall (+X)
-    boxes.push({ minX: cx + 5.4, maxX: cx + 5.9, minZ: cz - 3.65, maxZ: cz + 2.35 });
-    // Front-left wall (+Z leaving open doorway dx in [-2.15, 2.15])
-    boxes.push({ minX: cx - 5.9, maxX: cx - 2.15, minZ: cz + 1.92, maxZ: cz + 2.4 });
-    // Front-right wall (+Z)
-    boxes.push({ minX: cx + 2.15, maxX: cx + 5.9, minZ: cz + 1.92, maxZ: cz + 2.4 });
-    // Boarding ramp left & right handrails
-    boxes.push({ minX: cx - 2.45, maxX: cx - 2.08, minZ: cz + 2.25, maxZ: cz + 7.55 });
-    boxes.push({ minX: cx + 2.08, maxX: cx + 2.45, minZ: cz + 2.25, maxZ: cz + 7.55 });
-  }
-  return boxes;
-})();
+export function getInteriorForRegion(regionId: RegionId): InteriorId {
+  return REGIONS[regionId]?.vehicleInteriorId ?? 'train_meadow';
+}
 
-/**
- * Resolves camera zoom distance seamlessly across First-Person, Third-Person, and Tactical modes!
- */
+export function getLocationLabel(
+  location: LocationId,
+  region: RegionId,
+  inSea: boolean,
+): string {
+  if (location !== 'overworld') {
+    return INTERIORS[location].name;
+  }
+  if (inSea) return 'Mar Infinito';
+  return REGIONS[region].name;
+}
+
 export function cameraModeFromDistance(dist: number): CameraMode {
   if (dist <= 2.75) return 'first';
   if (dist >= 16.5) return 'tactical';
   return 'third';
 }
 
-/**
- * Pure deterministic region lookup based on world (x, z) coordinates across the 4-biome continent.
- */
 export function detectRegionAt(x: number, z: number): RegionId {
   let closest: RegionId = 'meadow';
   let minD2 = Infinity;
@@ -245,116 +729,112 @@ export function detectRegionAt(x: number, z: number): RegionId {
   return closest;
 }
 
-/**
- * Pure base terrain elevation across the unified 4-region island continent.
- * Level clearings surround each region's arrival transport hub so trains, ships & zeppelins sit flush,
- * and past `COAST_START_RADIUS` the continent slopes gently down beneath the 360° Infinite Ocean!
- */
 export function baseTerrainHeightAt(x: number, z: number): number {
   let hubFlatten = 1;
   for (const r of REGION_LIST) {
     const d = Math.hypot(x - r.centerX, z - r.centerZ);
-    const localFlat = Math.max(0, Math.min(1, (d - 16) / 18));
+    const flatRad = r.id === 'meadow' ? 24 : 16;
+    const localFlat = Math.max(0, Math.min(1, (d - flatRad) / 18));
     hubFlatten = Math.min(hubFlatten, localFlat);
   }
 
   const rolling =
-    (Math.sin(x * 0.032) * Math.cos(z * 0.028) * 2.2 +
-      Math.sin((x + z) * 0.019) * 1.4) *
+    (Math.sin(x * 0.032) * Math.cos(z * 0.028) * 2.1 +
+      Math.sin((x + z) * 0.019) * 1.35) *
     hubFlatten;
 
-  // Alpine plateau rise in Montanhas do Vento (NW)
   const mDist = Math.hypot(x - REGIONS.mountains.centerX, z - REGIONS.mountains.centerZ);
   const mountainPlateau = Math.max(0, 1 - mDist / 85) * 4.5;
 
-  // Beach gentle dip toward ocean south-east of Praia de Cristal
   const bDist = Math.hypot(x - REGIONS.beach.centerX, z - REGIONS.beach.centerZ);
   const beachFlat = bDist < 42 ? -0.35 : 0;
 
   const landHeight = Math.max(0.18, rolling + mountainPlateau + beachFlat + 0.65);
 
-  // Smooth coastline drop into the endless surrounding ocean (no invisible walls or cliffs!)
   const distFromCenter = Math.hypot(x, z);
   if (distFromCenter <= COAST_START_RADIUS) {
     return landHeight;
   }
-  const t = Math.min(1, (distFromCenter - COAST_START_RADIUS) / (COAST_END_RADIUS - COAST_START_RADIUS));
+  const t = Math.min(
+    1,
+    (distFromCenter - COAST_START_RADIUS) / (COAST_END_RADIUS - COAST_START_RADIUS),
+  );
   const smoothT = t * t * (3 - 2 * t);
   const seaFloor = SEA_LEVEL - 2.4;
   return landHeight * (1 - smoothT) + seaFloor * smoothT;
 }
 
-/**
- * Computes walkable deck/cabin floor & exit ramp height for the 4 arrival vehicles
- * (`Trem`, `Trem Blindado`, `Zepelim`, `Navio`) parked at each region's hub `(cx, cz)`.
- */
-export function vehicleDeckHeightOffset(x: number, z: number): {
-  onVehicle: boolean;
-  onRamp: boolean;
-  deckY: number;
-  regionId: RegionId | null;
-} {
-  for (const r of REGION_LIST) {
-    const dx = x - r.centerX;
-    const dz = z - r.centerZ;
-    if (Math.abs(dx) > 7.5 || dz < -4.5 || dz > 8.2) continue;
-
-    const baseY = baseTerrainHeightAt(r.centerX, r.centerZ);
-    const deckElev = r.transport === 'ship' ? 1.25 : r.transport === 'zeppelin' ? 1.3 : 1.15;
-
-    if (Math.abs(dx) <= 5.6 && dz >= -3.4 && dz <= 2.2) {
-      return { onVehicle: true, onRamp: false, deckY: baseY + deckElev, regionId: r.id };
-    }
-
-    if (Math.abs(dx) <= 2.35 && dz > 2.2 && dz <= 7.6) {
-      const t = (dz - 2.2) / (7.6 - 2.2);
-      const smoothT = t * t * (3 - 2 * t);
-      return {
-        onVehicle: false,
-        onRamp: true,
-        deckY: baseY + deckElev * (1 - smoothT),
-        regionId: r.id,
-      };
-    }
-  }
-  return { onVehicle: false, onRamp: false, deckY: -999, regionId: null };
-}
-
-/**
- * Final unified walkable/swimable surface height at `(x, z)` including terrain, transport decks/ramps,
- * and buoyant wading/swimming depth once the player enters the surrounding Infinite Ocean!
- */
 export function groundHeightAt(x: number, z: number): number {
   const terrainY = baseTerrainHeightAt(x, z);
-  const deck = vehicleDeckHeightOffset(x, z);
-  const landOrDeck = deck.onVehicle || deck.onRamp ? Math.max(terrainY, deck.deckY) : terrainY;
-  // In the Infinite Ocean, player buoys smoothly at water surface so they can wade/swim freely!
   const swimSurface = SEA_LEVEL - 0.12;
-  return Math.max(landOrDeck, swimSurface);
+  return Math.max(terrainY, swimSurface);
 }
 
-export function isInInfiniteSea(x: number, z: number): boolean {
+export function groundHeightForLocation(
+  x: number,
+  z: number,
+  location: LocationId = 'overworld',
+): number {
+  if (location !== 'overworld') return 0;
+  return groundHeightAt(x, z);
+}
+
+export function isInInfiniteSea(
+  x: number,
+  z: number,
+  location: LocationId = 'overworld',
+): boolean {
+  if (location !== 'overworld') return false;
   return baseTerrainHeightAt(x, z) < SEA_LEVEL - 0.15;
 }
 
-export function isInsideArrivalVehicle(x: number, z: number): {
-  inVehicle: boolean;
-  label: string;
-} {
-  const deck = vehicleDeckHeightOffset(x, z);
-  if ((deck.onVehicle || deck.onRamp) && deck.regionId) {
-    return {
-      inVehicle: true,
-      label: REGIONS[deck.regionId].transportName,
-    };
+export function isInsideArrivalVehicle(
+  location: LocationId,
+): { inVehicle: boolean; label: string } {
+  if (location !== 'overworld') {
+    const def = INTERIORS[location];
+    if (def.isVehicle) {
+      return { inVehicle: true, label: def.name };
+    }
   }
   return { inVehicle: false, label: '' };
 }
 
-/**
- * Resolves solid 2D circle-vs-AABB (vehicle walls & rails) and circle-vs-circle (boulders,
- * obsidian spires, palm trunks) collisions with smooth sliding — zero clipping & zero sticking!
- */
+function pushOutOfBox(
+  rx: number,
+  rz: number,
+  box: BoxCollider2D,
+  playerRadius: number,
+): { x: number; z: number; hit: boolean } {
+  const closestX = Math.max(box.minX, Math.min(rx, box.maxX));
+  const closestZ = Math.max(box.minZ, Math.min(rz, box.maxZ));
+  const dx = rx - closestX;
+  const dz = rz - closestZ;
+  const distSq = dx * dx + dz * dz;
+
+  if (distSq >= playerRadius * playerRadius) {
+    return { x: rx, z: rz, hit: false };
+  }
+  if (distSq > 1e-8) {
+    const dist = Math.sqrt(distSq);
+    const push = playerRadius - dist;
+    return {
+      x: rx + (dx / dist) * push,
+      z: rz + (dz / dist) * push,
+      hit: true,
+    };
+  }
+  const dLeft = Math.abs(rx - box.minX);
+  const dRight = Math.abs(box.maxX - rx);
+  const dTop = Math.abs(rz - box.minZ);
+  const dBottom = Math.abs(box.maxZ - rz);
+  const m = Math.min(dLeft, dRight, dTop, dBottom);
+  if (m === dLeft) return { x: box.minX - playerRadius, z: rz, hit: true };
+  if (m === dRight) return { x: box.maxX + playerRadius, z: rz, hit: true };
+  if (m === dTop) return { x: rx, z: box.minZ - playerRadius, hit: true };
+  return { x: rx, z: box.maxZ + playerRadius, hit: true };
+}
+
 export function resolveWorldCollisions(
   x: number,
   z: number,
@@ -364,39 +844,34 @@ export function resolveWorldCollisions(
   let rz = z;
   let collided = false;
 
-  // Run 2 quick relaxation passes for crisp corner sliding
   for (let pass = 0; pass < 2; pass++) {
-    // 1. Vehicle solid walls & ramp handrails (AABB vs Circle)
-    for (const box of VEHICLE_WALL_COLLIDERS) {
-      const closestX = Math.max(box.minX, Math.min(rx, box.maxX));
-      const closestZ = Math.max(box.minZ, Math.min(rz, box.maxZ));
-      const dx = rx - closestX;
-      const dz = rz - closestZ;
-      const distSq = dx * dx + dz * dz;
+    // 1. All 2D Overworld Buildings & Vehicles solid footprints
+    for (const st of OVERWORLD_STRUCTURES) {
+      const res = pushOutOfBox(rx, rz, st.collider, playerRadius);
+      rx = res.x;
+      rz = res.z;
+      if (res.hit) collided = true;
+    }
 
-      if (distSq < playerRadius * playerRadius) {
+    // 2. Plaza Silicon Beacon pedestal
+    {
+      const dx = rx - PLAZA_BEACON.x;
+      const dz = rz - PLAZA_BEACON.z;
+      const minDist = PLAZA_BEACON.radius + playerRadius;
+      const distSq = dx * dx + dz * dz;
+      if (distSq < minDist * minDist) {
         collided = true;
-        if (distSq > 1e-8) {
-          const dist = Math.sqrt(distSq);
-          const push = playerRadius - dist;
-          rx += (dx / dist) * push;
-          rz += (dz / dist) * push;
+        const dist = Math.sqrt(distSq);
+        if (dist > 1e-5) {
+          rx += (dx / dist) * (minDist - dist);
+          rz += (dz / dist) * (minDist - dist);
         } else {
-          // Center fell inside box: push out along nearest face
-          const dLeft = Math.abs(rx - box.minX);
-          const dRight = Math.abs(box.maxX - rx);
-          const dTop = Math.abs(rz - box.minZ);
-          const dBottom = Math.abs(box.maxZ - rz);
-          const m = Math.min(dLeft, dRight, dTop, dBottom);
-          if (m === dLeft) rx = box.minX - playerRadius;
-          else if (m === dRight) rx = box.maxX + playerRadius;
-          else if (m === dTop) rz = box.minZ - playerRadius;
-          else rz = box.maxZ + playerRadius;
+          rz += minDist;
         }
       }
     }
 
-    // 2. Solid world props (boulders, volcanic spires, palm trunks)
+    // 3. Solid 2D nature props (oak trees, obsidian spires, palm trunks)
     for (const obs of WORLD_CIRCLE_OBSTACLES) {
       const dx = rx - obs.x;
       const dz = rz - obs.z;
@@ -419,13 +894,139 @@ export function resolveWorldCollisions(
   return { x: rx, z: rz, collided };
 }
 
-/**
- * Imperceptible Infinite Ocean Treadmill!
- * There are NO hard world borders. Once the player sails/swims far out into the open sea
- * (`radius > SEA_TREADMILL_RADIUS`), we shift `(x, z)` subtly backward along the radial vector
- * by `SEA_TREADMILL_STEP` (exact tile multiple of the ocean texture!) and return `(wrapDx, wrapDz)`
- * so the camera shifts by the exact same delta on the exact same frame — 100% seamless!
- */
+export function resolveCollisionsForLocation(
+  x: number,
+  z: number,
+  location: LocationId = 'overworld',
+  playerRadius = 0.52,
+): { x: number; z: number; collided: boolean } {
+  if (location === 'overworld') {
+    return resolveWorldCollisions(x, z, playerRadius);
+  }
+
+  const room = INTERIORS[location];
+  let rx = x;
+  let rz = z;
+  let collided = false;
+
+  const minX = room.pocketX - room.halfW + 0.85;
+  const maxX = room.pocketX + room.halfW - 0.85;
+  const minZ = room.pocketZ - room.halfD + 0.85;
+  const maxZ = room.pocketZ + room.halfD - 0.85;
+
+  if (rx < minX) {
+    rx = minX;
+    collided = true;
+  } else if (rx > maxX) {
+    rx = maxX;
+    collided = true;
+  }
+  if (rz < minZ) {
+    rz = minZ;
+    collided = true;
+  } else if (rz > maxZ) {
+    rz = maxZ;
+    collided = true;
+  }
+
+  // Keep player cleanly in front of the Tavern 2D Bar Counter!
+  if (room.hasBarCounter) {
+    const barBox: BoxCollider2D = {
+      minX: room.pocketX - 4.4,
+      maxX: room.pocketX + 4.4,
+      minZ: room.pocketZ - 4.5,
+      maxZ: room.pocketZ - 1.25,
+    };
+    const res = pushOutOfBox(rx, rz, barBox, playerRadius);
+    rx = res.x;
+    rz = res.z;
+    if (res.hit) collided = true;
+  }
+
+  return { x: rx, z: rz, collided };
+}
+
+export interface NearbyPortalInfo {
+  id: string;
+  targetLocation: LocationId;
+  targetX: number;
+  targetZ: number;
+  targetRegion: RegionId;
+  label: string;
+  sublabel: string;
+}
+
+export function findNearbyPortal(
+  x: number,
+  z: number,
+  location: LocationId,
+): NearbyPortalInfo | null {
+  if (location === 'overworld') {
+    let best: NearbyPortalInfo | null = null;
+    let bestD = Infinity;
+    for (const st of OVERWORLD_STRUCTURES) {
+      const d = Math.hypot(x - st.doorX, z - st.doorZ);
+      if (d <= st.doorRadius && d < bestD) {
+        bestD = d;
+        const interior = INTERIORS[st.id];
+        best = {
+          id: `enter_${st.id}`,
+          targetLocation: st.id,
+          targetX: interior.spawnX,
+          targetZ: interior.spawnZ,
+          targetRegion: st.region,
+          label: st.enterLabel,
+          sublabel: st.name,
+        };
+      }
+    }
+    return best;
+  }
+
+  const room = INTERIORS[location];
+  const d = Math.hypot(x - room.exitDoorX, z - room.exitDoorZ);
+  if (d <= 3.1) {
+    return {
+      id: `exit_${room.id}`,
+      targetLocation: 'overworld',
+      targetX: room.returnX,
+      targetZ: room.returnZ,
+      targetRegion: room.returnRegion,
+      label: room.exitLabel,
+      sublabel: REGIONS[room.returnRegion].name,
+    };
+  }
+  return null;
+}
+
+export function findNearbyNpc(
+  x: number,
+  z: number,
+  location: LocationId,
+): NpcDefinition | null {
+  let best: NpcDefinition | null = null;
+  let bestD = Infinity;
+  for (const npc of WORLD_NPCS) {
+    if (npc.location !== location) continue;
+    const reach = npc.role === 'barkeep' ? 4.4 : 3.4;
+    const d = Math.hypot(x - npc.x, z - npc.z);
+    if (d <= reach && d < bestD) {
+      bestD = d;
+      best = npc;
+    }
+  }
+  return best;
+}
+
+export function isNearPlazaBeacon(
+  x: number,
+  z: number,
+  location: LocationId,
+): boolean {
+  if (location !== 'overworld') return false;
+  return Math.hypot(x - PLAZA_BEACON.x, z - PLAZA_BEACON.z) <= PLAZA_BEACON.interactRadius;
+}
+
 export function applyInfiniteSeaTreadmill(
   x: number,
   z: number,
@@ -438,8 +1039,6 @@ export function applyInfiniteSeaTreadmill(
   }
   const dirX = x / dist;
   const dirZ = z / dist;
-  // Snap shift axis to exact wave-tile multiples on dominant cardinal/diagonal component so wave
-  // UVs align pixel-for-pixel before & after the silent shift!
   const stepX = Math.round(dirX * wrapStep);
   const stepZ = Math.round(dirZ * wrapStep);
   const wrapDx = -stepX;

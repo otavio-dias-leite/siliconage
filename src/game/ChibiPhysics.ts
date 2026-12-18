@@ -1,8 +1,14 @@
-import type { MovementInput, PhysicsStepEvents, PlayerState, SpriteDirection } from './types';
+import type {
+  LocationId,
+  MovementInput,
+  PhysicsStepEvents,
+  PlayerState,
+  SpriteDirection,
+} from './types';
 import {
   applyInfiniteSeaTreadmill,
-  groundHeightAt as worldGroundHeightAt,
-  resolveWorldCollisions,
+  groundHeightForLocation,
+  resolveCollisionsForLocation,
 } from './WorldRegions';
 
 export const WALK_SPEED = 6.2;
@@ -15,15 +21,19 @@ export const JUMP_VELOCITY = 10.8;
 export const COYOTE_TIME = 0.12;
 export const JUMP_BUFFER_TIME = 0.14;
 
-/** Re-export deterministic terrain + vehicle deck + ocean height for physics & tests */
-export function groundHeightAt(x: number, z: number): number {
-  return worldGroundHeightAt(x, z);
+/** Re-export deterministic terrain + interior floor height for physics & tests */
+export function groundHeightAt(
+  x: number,
+  z: number,
+  location: LocationId = 'overworld',
+): number {
+  return groundHeightForLocation(x, z, location);
 }
 
 /**
  * Resolves the 8-direction 2D chibi sprite orientation (`S, SE, E, NE, N, NW, W, SW`)
  * relative to the current 3D camera yaw angle so turning the camera smoothly reveals
- * the front, 3/4, profile, and back (cape emblem) views!
+ * all 8 faces!
  */
 export function resolveSpriteDirection(
   facingAngle: number,
@@ -43,8 +53,13 @@ export function normalizeAngle(angle: number): number {
   return a;
 }
 
-export function createInitialPlayerState(spawnX = 0, spawnZ = -1.2, facingAngle = 0): PlayerState {
-  const y = groundHeightAt(spawnX, spawnZ);
+export function createInitialPlayerState(
+  spawnX = 0,
+  spawnZ = 0,
+  facingAngle = 0,
+  location: LocationId = 'overworld',
+): PlayerState {
+  const y = groundHeightForLocation(spawnX, spawnZ, location);
   return {
     x: spawnX,
     y,
@@ -75,14 +90,15 @@ export function createInitialPlayerState(spawnX = 0, spawnZ = -1.2, facingAngle 
 }
 
 /**
- * Pure deterministic 2.5D character kinematics, solid world collision resolution,
- * and imperceptible infinite-ocean treadmill step (zero hard invisible walls!).
+ * Pure deterministic 2.5D character kinematics, solid world/interior collision resolution,
+ * and imperceptible infinite-ocean treadmill step!
  */
 export function stepPlayerPhysics(
   state: PlayerState,
   input: MovementInput,
   cameraYaw: number,
   rawDt: number,
+  location: LocationId = 'overworld',
 ): PhysicsStepEvents {
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
   const events: PhysicsStepEvents = {
@@ -127,7 +143,7 @@ export function stepPlayerPhysics(
   const wishZ = -normX * sinY - normZ * cosY;
   const wishLen = Math.hypot(wishX, wishZ);
 
-  // Trigger 3-hit sword combo
+  // Trigger 3-hit melee combo
   if (input.attackPressed && state.attackTimer <= 0.04 && state.dashTimer <= 0) {
     state.attackCombo = (state.attackCombo % 3) + 1;
     state.attackDuration = state.attackCombo === 3 ? 0.42 : 0.32;
@@ -136,7 +152,7 @@ export function stepPlayerPhysics(
     state.scaleX = 1.1;
     state.scaleY = 0.92;
     events.attacked = true;
-    const lunge = state.attackCombo === 3 ? 6.2 : 3.8;
+    const lunge = state.attackCombo === 3 ? 5.6 : 3.4;
     state.vx = Math.sin(state.facingAngle) * lunge;
     state.vz = Math.cos(state.facingAngle) * lunge;
   }
@@ -208,20 +224,25 @@ export function stepPlayerPhysics(
   const candidateX = state.x + state.vx * dt;
   const candidateZ = state.z + state.vz * dt;
 
-  // 1. Solid object & vehicle wall collisions (smooth sliding, zero clipping!)
-  const resolved = resolveWorldCollisions(candidateX, candidateZ);
+  // 1. Solid overworld OR interior pocket room collision resolution
+  const resolved = resolveCollisionsForLocation(candidateX, candidateZ, location);
   const horizMoved = Math.hypot(resolved.x - prevX, resolved.z - prevZ);
 
-  // 2. Imperceptible Infinite Ocean treadmill wrap (no world-edge invisible walls!)
-  const wrapped = applyInfiniteSeaTreadmill(resolved.x, resolved.z);
-  state.x = wrapped.x;
-  state.z = wrapped.z;
-  events.wrapDx = wrapped.wrapDx;
-  events.wrapDz = wrapped.wrapDz;
+  // 2. Imperceptible Infinite Ocean treadmill wrap (overworld only!)
+  if (location === 'overworld') {
+    const wrapped = applyInfiniteSeaTreadmill(resolved.x, resolved.z);
+    state.x = wrapped.x;
+    state.z = wrapped.z;
+    events.wrapDx = wrapped.wrapDx;
+    events.wrapDz = wrapped.wrapDz;
+  } else {
+    state.x = resolved.x;
+    state.z = resolved.z;
+  }
 
   state.y += state.vy * dt;
 
-  const groundY = groundHeightAt(state.x, state.z);
+  const groundY = groundHeightForLocation(state.x, state.z, location);
   const wasGrounded = state.grounded;
   if (state.y <= groundY) {
     state.y = groundY;

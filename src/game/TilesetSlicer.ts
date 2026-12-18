@@ -17,236 +17,172 @@ export interface OpaqueBounds {
   empty: boolean;
 }
 
-export interface ChibiFrameSpec {
-  row: number;
-  col: number;
-  flipX: boolean;
-  bobPx: number;
-  leanRad: number;
-  stretchX: number;
-  stretchY: number;
-}
-
-export interface ArmorLayerPlacement {
-  /** Armor torso plate cell in Row 0 of armor_layer_tileset (cols 0..3) */
-  plateCol: number;
-  /** Cape cell in Row 1 of armor_layer_tileset (cols 0..3) */
-  capeCol: number;
-  /** Whether cape draws in front of the torso (back views N/NE/NW) vs behind the body */
-  capeInFront: boolean;
-  /** Horizontal offset (px in 512px composite space) for torso plate alignment */
-  plateOffsetX: number;
-  plateOffsetY: number;
-  plateScaleX: number;
-  plateScaleY: number;
-  /** Cape anchor offset (px in 512px composite space) */
-  capeOffsetX: number;
-  capeOffsetY: number;
-  capeScaleX: number;
-  capeScaleY: number;
-}
-
-export interface FloodFillOptions {
+export interface CutoutOptions {
+  insetPx?: number;
   whiteThreshold?: number;
   maxChroma?: number;
   clearEnclosedWhite?: boolean;
-  /** Optional vertical top crop ratio (0..1) to strip mannequin heads above collars in cape overlay cells */
   stripTopRatio?: number;
-  /** Optional peach mannequin skin remover for isolated armor/cape overlays */
   stripMannequinSkin?: boolean;
+  baselineRatio?: number;
+  centerVertical?: boolean;
+  fillHeightRatio?: number;
 }
 
-/**
- * Pure grid calculator for slicing an N x M tileset image into cell rectangles.
- */
 export function computeCellRect(
-  sheetWidth: number,
-  sheetHeight: number,
+  imgW: number,
+  imgH: number,
   cols: number,
   rows: number,
   col: number,
   row: number,
   insetPx = 0,
 ): CellRect {
-  const cellW = sheetWidth / cols;
-  const cellH = sheetHeight / rows;
-  const x = Math.floor(col * cellW) + insetPx;
-  const y = Math.floor(row * cellH) + insetPx;
-  const right = Math.floor((col + 1) * cellW) - insetPx;
-  const bottom = Math.floor((row + 1) * cellH) - insetPx;
-  return {
-    x: Math.max(0, x),
-    y: Math.max(0, y),
-    w: Math.max(1, right - Math.max(0, x)),
-    h: Math.max(1, bottom - Math.max(0, y)),
-  };
+  const cellW = imgW / cols;
+  const cellH = imgH / rows;
+  const x = Math.round(col * cellW) + insetPx;
+  const y = Math.round(row * cellH) + insetPx;
+  const w = Math.max(1, Math.round(cellW) - insetPx * 2);
+  const h = Math.max(1, Math.round(cellH) - insetPx * 2);
+  return { x, y, w, h };
 }
 
-/**
- * Pure border BFS flood-fill white background remover operating directly on an RGBA pixel buffer.
- * Preserves enclosed interior white highlights (chibi eye sclera, specular glints, white daisy petals)
- * while smoothly feathering anti-aliased dark-ink fringe pixels so sliced sprites have zero white halo!
- */
 export function removeWhiteBackgroundFloodFill(
   rgba: Uint8ClampedArray,
-  width: number,
-  height: number,
-  options: FloodFillOptions = {},
+  w: number,
+  h: number,
+  whiteThreshold = 234,
+  maxChroma = 28,
 ): void {
-  const whiteThreshold = options.whiteThreshold ?? 234;
-  const maxChroma = options.maxChroma ?? 30;
-  const clearEnclosedWhite = options.clearEnclosedWhite ?? false;
-  const stripTopRatio = options.stripTopRatio ?? 0;
-  const stripMannequinSkin = options.stripMannequinSkin ?? false;
-
-  const total = width * height;
-  if (total === 0) return;
-
-  // Optional top strip (e.g., mannequin head above cape collar in cape overlay sheet)
-  if (stripTopRatio > 0) {
-    const cutY = Math.floor(height * stripTopRatio);
-    for (let y = 0; y < cutY; y++) {
-      const rowOff = y * width;
-      for (let x = 0; x < width; x++) {
-        rgba[(rowOff + x) * 4 + 3] = 0;
-      }
-    }
-  }
-
-  const isBgPixel = (idx: number): boolean => {
-    const o = idx * 4;
-    if (rgba[o + 3] === 0) return true;
-    const r = rgba[o];
-    const g = rgba[o + 1];
-    const b = rgba[o + 2];
-    const maxC = Math.max(r, g, b);
-    const minC = Math.min(r, g, b);
-    return minC >= whiteThreshold && maxC - minC <= maxChroma;
-  };
-
+  const total = w * h;
   const visited = new Uint8Array(total);
   const queue = new Int32Array(total);
   let head = 0;
   let tail = 0;
 
-  const enqueueIfBg = (x: number, y: number) => {
-    const idx = y * width + x;
-    if (visited[idx]) return;
-    if (isBgPixel(idx)) {
-      visited[idx] = 1;
-      queue[tail++] = idx;
-    }
+  const isBgLike = (idx: number): boolean => {
+    const o = idx * 4;
+    const r = rgba[o];
+    const g = rgba[o + 1];
+    const b = rgba[o + 2];
+    const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+    const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+    const lum = (r * 77 + g * 150 + b * 29) >> 8;
+    return lum >= whiteThreshold && maxC - minC <= maxChroma;
   };
 
-  for (let x = 0; x < width; x++) {
-    enqueueIfBg(x, 0);
-    enqueueIfBg(x, height - 1);
+  const enqueue = (idx: number) => {
+    if (visited[idx]) return;
+    if (!isBgLike(idx)) return;
+    visited[idx] = 1;
+    queue[tail++] = idx;
+  };
+
+  for (let x = 0; x < w; x++) {
+    enqueue(x);
+    enqueue((h - 1) * w + x);
   }
-  for (let y = 1; y < height - 1; y++) {
-    enqueueIfBg(0, y);
-    enqueueIfBg(width - 1, y);
+  for (let y = 1; y < h - 1; y++) {
+    enqueue(y * w);
+    enqueue(y * w + (w - 1));
   }
 
   while (head < tail) {
-    const idx = queue[head++];
-    rgba[idx * 4 + 3] = 0;
-
-    const x = idx % width;
-    const y = (idx - x) / width;
-
-    if (x > 0) enqueueIfBg(x - 1, y);
-    if (x + 1 < width) enqueueIfBg(x + 1, y);
-    if (y > 0) enqueueIfBg(x, y - 1);
-    if (y + 1 < height) enqueueIfBg(x, y + 1);
+    const cur = queue[head++];
+    rgba[cur * 4 + 3] = 0;
+    const cx = cur % w;
+    const cy = (cur - cx) / w;
+    if (cx > 0) enqueue(cur - 1);
+    if (cx < w - 1) enqueue(cur + 1);
+    if (cy > 0) enqueue(cur - w);
+    if (cy < h - 1) enqueue(cur + w);
   }
 
-  if (clearEnclosedWhite) {
-    for (let idx = 0; idx < total; idx++) {
-      if (visited[idx]) continue;
-      const o = idx * 4;
-      const r = rgba[o];
-      const g = rgba[o + 1];
-      const b = rgba[o + 2];
-      const maxC = Math.max(r, g, b);
-      const minC = Math.min(r, g, b);
-      if (minC >= 232 && maxC - minC <= 24) {
-        visited[idx] = 1;
-        rgba[o + 3] = 0;
-      }
-    }
-  }
-
-  // Strip warm peach mannequin skin nubs in standalone armor/cape equipment overlays
-  // (armor is cool dark gunmetal gray + brown leather + crimson cape, never warm bright peach!)
-  if (stripMannequinSkin) {
-    for (let idx = 0; idx < total; idx++) {
+  for (let y = 1; y < h - 1; y++) {
+    for (let x = 1; x < w - 1; x++) {
+      const idx = y * w + x;
       const o = idx * 4;
       if (rgba[o + 3] === 0) continue;
-      const r = rgba[o];
-      const g = rgba[o + 1];
-      const b = rgba[o + 2];
-      const isWarmPeach =
-        r >= 205 && g >= 158 && b >= 122 && r - b >= 34 && r - g >= 14 && g > b + 12;
-      if (isWarmPeach) {
-        visited[idx] = 1;
-        rgba[o + 3] = 0;
-      }
-    }
-  }
-
-  // 1-pixel anti-aliased fringe feathering & white-halo decontamination along cutout edges
-  for (let y = 1; y < height - 1; y++) {
-    for (let x = 1; x < width - 1; x++) {
-      const idx = y * width + x;
-      if (visited[idx]) continue;
-
-      const touchesBg =
-        visited[idx - 1] ||
-        visited[idx + 1] ||
-        visited[idx - width] ||
-        visited[idx + width];
-      if (!touchesBg) continue;
-
-      const o = idx * 4;
-      const r = rgba[o];
-      const g = rgba[o + 1];
-      const b = rgba[o + 2];
-      const lum = (r + g + b) / 3;
-      const chroma = Math.max(r, g, b) - Math.min(r, g, b);
-
-      if (lum > 185 && chroma < 38) {
-        const factor = Math.max(0, Math.min(1, (240 - lum) / 55));
-        rgba[o + 3] = Math.round(rgba[o + 3] * factor);
-        rgba[o] = Math.round(r * 0.55);
-        rgba[o + 1] = Math.round(g * 0.55);
-        rgba[o + 2] = Math.round(b * 0.55);
+      if (
+        rgba[(idx - 1) * 4 + 3] === 0 ||
+        rgba[(idx + 1) * 4 + 3] === 0 ||
+        rgba[(idx - w) * 4 + 3] === 0 ||
+        rgba[(idx + w) * 4 + 3] === 0
+      ) {
+        const r = rgba[o];
+        const g = rgba[o + 1];
+        const b = rgba[o + 2];
+        const maxC = Math.max(r, g, b);
+        const minC = Math.min(r, g, b);
+        const lum = (r * 77 + g * 150 + b * 29) >> 8;
+        if (lum >= whiteThreshold - 26 && maxC - minC <= maxChroma + 14) {
+          rgba[o + 3] = 0;
+        }
       }
     }
   }
 }
 
-/**
- * Computes the tight non-transparent bounding box of a sliced sprite cell.
- */
+export function clearEnclosedWhitePixels(
+  rgba: Uint8ClampedArray,
+  w: number,
+  h: number,
+  whiteThreshold = 236,
+  maxChroma = 24,
+): void {
+  const total = w * h;
+  for (let i = 0; i < total; i++) {
+    const o = i * 4;
+    if (rgba[o + 3] === 0) continue;
+    const r = rgba[o];
+    const g = rgba[o + 1];
+    const b = rgba[o + 2];
+    const maxC = r > g ? (r > b ? r : b) : g > b ? g : b;
+    const minC = r < g ? (r < b ? r : b) : g < b ? g : b;
+    const lum = (r * 77 + g * 150 + b * 29) >> 8;
+    if (lum >= whiteThreshold && maxC - minC <= maxChroma) {
+      rgba[o + 3] = 0;
+    }
+  }
+}
+
+export function stripMannequinSkinPixels(
+  rgba: Uint8ClampedArray,
+  w: number,
+  h: number,
+): void {
+  const total = w * h;
+  for (let i = 0; i < total; i++) {
+    const o = i * 4;
+    if (rgba[o + 3] === 0) continue;
+    const r = rgba[o];
+    const g = rgba[o + 1];
+    const b = rgba[o + 2];
+    const isPeachSkin =
+      r >= 200 && g >= 145 && g <= 228 && b >= 115 && b <= 212 && r - b >= 18 && r > g;
+    if (isPeachSkin) {
+      rgba[o + 3] = 0;
+    }
+  }
+}
+
 export function computeOpaqueBounds(
   rgba: Uint8ClampedArray,
-  width: number,
-  height: number,
-  alphaThreshold = 24,
+  w: number,
+  h: number,
+  alphaMin = 24,
 ): OpaqueBounds {
-  let minX = width;
-  let minY = height;
+  let minX = w;
+  let minY = h;
   let maxX = -1;
   let maxY = -1;
 
-  for (let y = 0; y < height; y++) {
-    const rowOff = y * width;
-    for (let x = 0; x < width; x++) {
-      const a = rgba[(rowOff + x) * 4 + 3];
-      if (a >= alphaThreshold) {
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (rgba[(y * w + x) * 4 + 3] >= alphaMin) {
         if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
         if (y < minY) minY = y;
+        if (x > maxX) maxX = x;
         if (y > maxY) maxY = y;
       }
     }
@@ -255,7 +191,6 @@ export function computeOpaqueBounds(
   if (maxX < minX || maxY < minY) {
     return { minX: 0, minY: 0, maxX: 0, maxY: 0, width: 0, height: 0, empty: true };
   }
-
   return {
     minX,
     minY,
@@ -267,14 +202,31 @@ export function computeOpaqueBounds(
   };
 }
 
+export interface ChibiFrameSpec {
+  /** Which 4x4 sprite sheet to pull from: 'walk8' has S/SE/E/NE 4-frame strides; 'base' has N/idle/attack */
+  sheet: 'walk8' | 'base';
+  row: number;
+  col: number;
+  /** 8-step animation sub-phase (0..7) for smooth 8-frame strides across all 8 directions */
+  animPhase8: number;
+  flipX: boolean;
+  bobPx: number;
+  leanRad: number;
+  stretchX: number;
+  stretchY: number;
+}
+
 /**
- * Pure deterministic selector mapping 8-direction facing + animation state + gait phase
- * to our standardized, aligned 4x4 UNARMORED Chibi base sprite sheet (`chibi_base_unarmored`):
- *
- *   Row 0: (0,0) Front Idle  | (0,1) Front Walk 1 | (0,2) Front Walk 2 | (0,3) Front Combat Ready
- *   Row 1: (1,0) 3/4-R Idle  | (1,1) 3/4-R Run 1  | (1,2) 3/4-R Run 2  | (1,3) 3/4-R Lunge Strike
- *   Row 2: (2,0) Side-R Idle | (2,1) Side-R Run 1 | (2,2) Side-R Run 2 | (2,3) Side-R Forward Strike
- *   Row 3: (3,0) Back Idle   | (3,1) Back Walk 1  | (3,2) Back Walk 2  | (3,3) 3/4-Back-R
+ * Pure deterministic 8-FACE × 8-ANIMATION-PHASE sprite selector!
+ * Uses ALL 8 TRUE DIRECTIONS (`S, SE, E, NE, N, NW, W, SW`):
+ *  - `S`  -> `walk8` Row 0 (4 front walk frames) & `base` Row 0 (idle/attack)
+ *  - `SE` -> `walk8` Row 1 (4 front-diagonal walk frames)
+ *  - `SW` -> `walk8` Row 1 mirrored (`flipX: true`)
+ *  - `E`  -> `walk8` Row 2 (4 pure side-profile walk frames)
+ *  - `W`  -> `walk8` Row 2 mirrored (`flipX: true`)
+ *  - `NE` -> `walk8` Row 3 (4 back-diagonal walk frames)
+ *  - `NW` -> `walk8` Row 3 mirrored (`flipX: true`)
+ *  - `N`  -> `base`  Row 3 (4 full back frames)
  */
 export function selectChibiFrameSpec(
   direction: SpriteDirection,
@@ -284,343 +236,375 @@ export function selectChibiFrameSpec(
   attackCombo: number,
   attackProgress: number,
 ): ChibiFrameSpec {
-  const stepIdx = ((Math.floor((gaitPhase / (Math.PI * 2)) * 4) % 4) + 4) % 4;
-  const breath = Math.sin(animTime * 3.1);
-  const strideBounce = Math.abs(Math.sin(gaitPhase));
+  const flipX = direction === 'W' || direction === 'SW' || direction === 'NW';
+  const normPhase = ((gaitPhase % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  // 8 distinct gait sub-phases per full stride cycle (0..7)!
+  const animPhase8 = Math.floor((normPhase / (Math.PI * 2)) * 8) % 8;
+  // Map 8 sub-phases smoothly onto the 4 drawn stride keyframes + micro-stride bob!
+  const strideCol = Math.floor(animPhase8 / 2) % 4;
+  const subHalf = animPhase8 % 2;
 
+  let sheet: 'walk8' | 'base' = 'walk8';
   let row = 0;
   let col = 0;
-  let flipX = false;
   let bobPx = 0;
   let leanRad = 0;
   let stretchX = 1;
   let stretchY = 1;
 
+  if (direction === 'S') {
+    sheet = animState === 'idle' ? 'base' : 'walk8';
+    row = 0;
+  } else if (direction === 'SE' || direction === 'SW') {
+    sheet = 'walk8';
+    row = 1;
+  } else if (direction === 'E' || direction === 'W') {
+    sheet = 'walk8';
+    row = 2;
+  } else if (direction === 'NE' || direction === 'NW') {
+    sheet = 'walk8';
+    row = 3;
+  } else {
+    // Full Back (`N`)
+    sheet = 'base';
+    row = 3;
+  }
+
   if (animState === 'idle') {
-    stretchY = 1 + breath * 0.015;
-    stretchX = 1 - breath * 0.008;
-  } else if (animState === 'walk' || animState === 'run') {
-    const isRun = animState === 'run';
-    bobPx = -strideBounce * (isRun ? 15 : 8);
-    leanRad = isRun ? 0.05 : 0.02;
-  } else if (animState === 'jump') {
-    bobPx = -10;
-    stretchX = 0.94;
-    stretchY = 1.07;
-  } else if (animState === 'fall') {
-    bobPx = -4;
-    stretchX = 1.03;
-    stretchY = 0.97;
-  } else if (animState === 'land') {
-    bobPx = 6;
-    stretchX = 1.09;
-    stretchY = 0.91;
+    const breathPhase8 = Math.floor((animTime * 2.8) % 8);
+    col = sheet === 'base' && direction === 'S' ? (breathPhase8 === 4 ? 1 : 0) : 0;
+    bobPx = Math.sin(animTime * 3.1) * 2.5;
+    stretchX = 1 + Math.sin(animTime * 3.1) * 0.012;
+    stretchY = 1 - Math.sin(animTime * 3.1) * 0.012;
+    return { sheet, row, col, animPhase8: breathPhase8, flipX, bobPx, leanRad, stretchX, stretchY };
+  }
+
+  if (animState === 'walk') {
+    col = strideCol;
+    bobPx = -Math.abs(Math.sin(normPhase)) * 7.5 - subHalf * 1.4;
+    leanRad = direction === 'E' || direction === 'W' ? 0.045 : 0.025;
+    stretchY = 1 + (subHalf === 1 ? 0.025 : -0.015);
+    stretchX = 1 - (subHalf === 1 ? 0.02 : -0.015);
+  } else if (animState === 'run') {
+    col = strideCol;
+    bobPx = -Math.abs(Math.sin(normPhase)) * 12.0 - subHalf * 2.0;
+    leanRad = direction === 'E' || direction === 'W' ? 0.12 : 0.065;
+    stretchX = 1.04;
+    stretchY = 0.96;
   } else if (animState === 'dash') {
-    leanRad = 0.14;
-    stretchX = 1.09;
-    stretchY = 0.93;
+    col = 1;
+    bobPx = -8;
+    leanRad = 0.22;
+    stretchX = 1.12;
+    stretchY = 0.9;
+  } else if (animState === 'jump') {
+    col = 1;
+    bobPx = -10;
+    stretchX = 0.92;
+    stretchY = 1.08;
+  } else if (animState === 'fall') {
+    col = 3;
+    bobPx = -4;
+    stretchX = 0.96;
+    stretchY = 1.04;
+  } else if (animState === 'land') {
+    col = 0;
+    bobPx = 5;
+    stretchX = 1.1;
+    stretchY = 0.9;
   } else if (animState === 'attack') {
-    const impact = attackProgress > 0.22 && attackProgress < 0.62 ? 1 : 0;
-    stretchX = 1 + impact * 0.06;
-    stretchY = 1 - impact * 0.03;
-    bobPx = impact ? -5 : 2;
+    col = attackProgress < 0.3 ? 1 : 2;
+    leanRad = attackCombo === 3 ? 0.16 : 0.1;
+    bobPx = attackProgress < 0.5 ? -5 : 2;
+    stretchX = 1.07;
+    stretchY = 0.95;
   }
 
-  switch (direction) {
-    case 'S': {
-      if (animState === 'attack') {
-        row = 0;
-        col = 3;
-        flipX = attackCombo === 2;
-      } else if (animState === 'walk' || animState === 'run') {
-        const seq: Array<[number, number, boolean]> = [
-          [0, 1, false],
-          [0, 0, false],
-          [0, 1, true],
-          [0, 0, false],
-        ];
-        [row, col, flipX] = seq[stepIdx];
-      } else if (animState === 'dash') {
-        row = 0;
-        col = 2;
-      } else if (animState === 'jump' || animState === 'fall') {
-        row = 0;
-        col = 3;
-      } else {
-        row = 0;
-        col = 0;
-      }
-      break;
-    }
+  return { sheet, row, col, animPhase8, flipX, bobPx, leanRad, stretchX, stretchY };
+}
 
-    case 'SE':
-    case 'SW': {
-      flipX = direction === 'SW';
-      if (animState === 'attack') {
-        row = 1;
-        col = 3;
-      } else if (animState === 'walk' || animState === 'run') {
-        const seq: Array<[number, number]> = [
-          [1, 1],
-          [1, 0],
-          [1, 2],
-          [1, 0],
-        ];
-        [row, col] = seq[stepIdx];
-      } else if (animState === 'dash' || animState === 'jump' || animState === 'fall') {
-        row = 1;
-        col = 2;
-      } else {
-        row = 1;
-        col = 0;
-      }
-      break;
-    }
-
-    case 'E':
-    case 'W': {
-      flipX = direction === 'W';
-      if (animState === 'attack') {
-        row = 2;
-        col = 3;
-      } else if (animState === 'walk' || animState === 'run') {
-        const seq: Array<[number, number]> = [
-          [2, 1],
-          [2, 0],
-          [2, 2],
-          [2, 0],
-        ];
-        [row, col] = seq[stepIdx];
-      } else if (animState === 'dash' || animState === 'jump' || animState === 'fall') {
-        row = 2;
-        col = 2;
-      } else {
-        row = 2;
-        col = 0;
-      }
-      break;
-    }
-
-    case 'NE':
-    case 'NW': {
-      flipX = direction === 'NW';
-      if (animState === 'attack') {
-        row = 2;
-        col = 3;
-      } else if (animState === 'walk' || animState === 'run') {
-        const seq: Array<[number, number]> = [
-          [3, 3],
-          [3, 1],
-          [3, 3],
-          [3, 2],
-        ];
-        [row, col] = seq[stepIdx];
-      } else {
-        row = 3;
-        col = 3;
-      }
-      break;
-    }
-
-    case 'N': {
-      if (animState === 'attack') {
-        row = 3;
-        col = 1;
-        flipX = attackCombo === 2;
-      } else if (animState === 'walk' || animState === 'run') {
-        const seq: Array<[number, number]> = [
-          [3, 1],
-          [3, 0],
-          [3, 2],
-          [3, 0],
-        ];
-        [row, col] = seq[stepIdx];
-      } else {
-        row = 3;
-        col = 0;
-      }
-      break;
-    }
-  }
-
-  return { row, col, flipX, bobPx, leanRad, stretchX, stretchY };
+export interface HandSocketTransform {
+  /** Local pixel X in the 512px Chibi composite space (before flipX mirroring!) */
+  x: number;
+  /** Local pixel Y relative to bottom-center feet pivot (negative = up) */
+  y: number;
+  /** Hand wrist angle in radians */
+  rot: number;
+  /** Whether the held item renders in front of or behind the character body */
+  zOrder: 'front' | 'back';
+  /** Subtle foreshortening scale for side/diagonal views */
+  scale: number;
 }
 
 /**
- * Pure alignment map linking every facing direction to the exact independent Armor Plate cell
- * and Cape Layer cell in `armor_layer_tileset` so all layers form ONE seamless unified figure!
+ * 100% SYNCHRONIZED HAND-SOCKET KINEMATICS FOR ALL 8 FACES × 8 ANIMATION PHASES!
+ * Computes the EXACT pixel coordinate `(x, y)` of the character's right hand across every
+ * direction (`S, SE, E, NE, N, NW, W, SW`) and every animation sub-frame (0..7), so ANY
+ * equipped sword, hammer, staff, tavern mug, or potion stays glued directly to the hand!
  */
-export function selectArmorLayerPlacement(direction: SpriteDirection): ArmorLayerPlacement {
-  switch (direction) {
-    case 'S':
-      return {
-        plateCol: 0,
-        capeCol: 0,
-        capeInFront: false,
-        plateOffsetX: 0,
-        plateOffsetY: -134,
-        plateScaleX: 0.49,
-        plateScaleY: 0.45,
-        capeOffsetX: 0,
-        capeOffsetY: -128,
-        capeScaleX: 0.56,
-        capeScaleY: 0.56,
-      };
-    case 'SE':
-    case 'SW':
-      return {
-        plateCol: 1,
-        capeCol: 0,
-        capeInFront: false,
-        plateOffsetX: 3,
-        plateOffsetY: -134,
-        plateScaleX: 0.48,
-        plateScaleY: 0.45,
-        capeOffsetX: -12,
-        capeOffsetY: -128,
-        capeScaleX: 0.54,
-        capeScaleY: 0.56,
-      };
-    case 'E':
-    case 'W':
-      return {
-        plateCol: 2,
-        capeCol: 1,
-        capeInFront: false,
-        plateOffsetX: 2,
-        plateOffsetY: -136,
-        plateScaleX: 0.36,
-        plateScaleY: 0.44,
-        capeOffsetX: -48,
-        capeOffsetY: -120,
-        capeScaleX: 0.52,
-        capeScaleY: 0.58,
-      };
-    case 'NE':
-    case 'NW':
-      return {
-        plateCol: 3,
-        capeCol: 3,
-        capeInFront: true,
-        plateOffsetX: 0,
-        plateOffsetY: -136,
-        plateScaleX: 0.46,
-        plateScaleY: 0.44,
-        capeOffsetX: -12,
-        capeOffsetY: -120,
-        capeScaleX: 0.54,
-        capeScaleY: 0.6,
-      };
-    case 'N':
-      return {
-        plateCol: 3,
-        capeCol: 2,
-        capeInFront: true,
-        plateOffsetX: 0,
-        plateOffsetY: -136,
-        plateScaleX: 0.49,
-        plateScaleY: 0.45,
-        capeOffsetX: 0,
-        capeOffsetY: -122,
-        capeScaleX: 0.58,
-        capeScaleY: 0.6,
-      };
+export function computeHandSocket(
+  direction: SpriteDirection,
+  animState: ChibiAnimState,
+  animPhase8: number,
+  animTime: number,
+  attackCombo: number,
+  attackProgress: number,
+): HandSocketTransform {
+  const isMoving = animState === 'walk' || animState === 'run' || animState === 'dash';
+  const isAttack = animState === 'attack' && attackProgress >= 0;
+  // Arm swing cycle synchronized 1:1 with the 8 gait sub-phases!
+  const swingAnglePhase = (animPhase8 / 8) * Math.PI * 2;
+  const armSwing = isMoving ? Math.sin(swingAnglePhase) : Math.sin(animTime * 3.1) * 0.12;
+  const runAmp = animState === 'run' || animState === 'dash' ? 1.45 : 1.0;
+
+  // Base hand pixel coordinates calibrated directly to `chibi_8dir_walk_sheet` drawn hands!
+  // (Remember: W, SW, NW mirror horizontally via canvas `scale(-1, 1)`, so local +X always
+  // points to the character's forward/visible right hand!)
+  let x = 58;
+  let y = -112;
+  let rot = 0.08;
+  let zOrder: 'front' | 'back' = 'front';
+  let scale = 1.0;
+
+  if (direction === 'S') {
+    // Front view: right hand sits cleanly at +60, -112, swinging slightly up/down with stride
+    x = 60 + armSwing * 5 * runAmp;
+    y = -112 - Math.abs(armSwing) * 7 * runAmp;
+    rot = 0.1 + armSwing * 0.16 * runAmp;
+    zOrder = 'front';
+  } else if (direction === 'SE' || direction === 'SW') {
+    // 3/4 Front-Diagonal: visible hand swings forward/back diagonally across hip!
+    x = 50 + armSwing * 16 * runAmp;
+    y = -110 - Math.max(0, armSwing) * 8 * runAmp;
+    rot = 0.12 + armSwing * 0.24 * runAmp;
+    zOrder = 'front';
+  } else if (direction === 'E' || direction === 'W') {
+    // Pure Side Profile: arm swings full pendulum front-to-back right across the torso!
+    x = 18 + armSwing * 28 * runAmp;
+    y = -110 - Math.abs(armSwing) * 6 * runAmp;
+    rot = 0.14 + armSwing * 0.34 * runAmp;
+    zOrder = 'front';
+    scale = 0.98;
+  } else if (direction === 'NE' || direction === 'NW') {
+    // 3/4 Back-Diagonal: hand extends out on the far/side edge, tucking cleanly behind cape/shoulder
+    x = 52 + armSwing * 14 * runAmp;
+    y = -114 - Math.max(0, armSwing) * 7 * runAmp;
+    rot = 0.06 + armSwing * 0.22 * runAmp;
+    zOrder = 'back';
+    scale = 0.94;
+  } else {
+    // Full Back (`N`): hand extends cleanly at right side behind torso
+    x = 58 + armSwing * 6 * runAmp;
+    y = -116 - Math.abs(armSwing) * 6 * runAmp;
+    rot = 0.12 + armSwing * 0.15 * runAmp;
+    zOrder = 'back';
+    scale = 0.94;
   }
+
+  if (animState === 'jump' || animState === 'fall') {
+    y -= 10;
+    rot -= 0.25;
+  }
+
+  if (isAttack) {
+    const p = attackProgress;
+    // Explosive synced hand + weapon cleave arc!
+    const swing =
+      p < 0.22
+        ? -1.25 * (p / 0.22)
+        : p < 0.58
+          ? -1.25 + 2.85 * ((p - 0.22) / 0.36)
+          : 1.6 - 0.55 * ((p - 0.58) / 0.42);
+    const dirSign = attackCombo === 2 ? -0.88 : 1.0;
+    rot = swing * dirSign;
+    x += 22 * Math.sin(Math.min(1, p * 1.35) * Math.PI);
+    y -= 14 * Math.sin(p * Math.PI);
+    zOrder = 'front';
+  }
+
+  return { x, y, rot, zOrder, scale };
 }
 
-// ============================================================================
-// BROWSER RUNTIME TILESET LOADER & SLICER (slices generated sheets on the fly!)
-// ============================================================================
+export interface ArmorLayerPlacement {
+  plateCol: number;
+  capeCol: number;
+  capeInFront: boolean;
+  plateOffsetX: number;
+  plateOffsetY: number;
+  plateScaleX: number;
+  plateScaleY: number;
+  capeOffsetX: number;
+  capeOffsetY: number;
+  capeScaleX: number;
+  capeScaleY: number;
+}
+
+export function selectArmorLayerPlacement(direction: SpriteDirection): ArmorLayerPlacement {
+  if (direction === 'S') {
+    return {
+      plateCol: 0,
+      capeCol: 0,
+      capeInFront: false,
+      plateOffsetX: 0,
+      plateOffsetY: -134,
+      plateScaleX: 0.46,
+      plateScaleY: 0.45,
+      capeOffsetX: 0,
+      capeOffsetY: -148,
+      capeScaleX: 0.54,
+      capeScaleY: 0.54,
+    };
+  }
+  if (direction === 'SE' || direction === 'SW') {
+    return {
+      plateCol: 1,
+      capeCol: 0,
+      capeInFront: false,
+      plateOffsetX: 4,
+      plateOffsetY: -132,
+      plateScaleX: 0.45,
+      plateScaleY: 0.44,
+      capeOffsetX: -12,
+      capeOffsetY: -148,
+      capeScaleX: 0.52,
+      capeScaleY: 0.53,
+    };
+  }
+  if (direction === 'E' || direction === 'W') {
+    return {
+      plateCol: 2,
+      capeCol: 1,
+      capeInFront: false,
+      plateOffsetX: 2,
+      plateOffsetY: -132,
+      plateScaleX: 0.42,
+      plateScaleY: 0.44,
+      capeOffsetX: -34,
+      capeOffsetY: -144,
+      capeScaleX: 0.52,
+      capeScaleY: 0.52,
+    };
+  }
+  if (direction === 'NE' || direction === 'NW') {
+    return {
+      plateCol: 3,
+      capeCol: 3,
+      capeInFront: true,
+      plateOffsetX: 0,
+      plateOffsetY: -134,
+      plateScaleX: 0.44,
+      plateScaleY: 0.44,
+      capeOffsetX: -4,
+      capeOffsetY: -152,
+      capeScaleX: 0.58,
+      capeScaleY: 0.58,
+    };
+  }
+  return {
+    plateCol: 3,
+    capeCol: 2,
+    capeInFront: true,
+    plateOffsetX: 0,
+    plateOffsetY: -134,
+    plateScaleX: 0.46,
+    plateScaleY: 0.45,
+    capeOffsetX: 0,
+    capeOffsetY: -152,
+    capeScaleX: 0.58,
+    capeScaleY: 0.58,
+  };
+}
 
 export function loadImageElement(src: string): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    img.decoding = 'async';
     img.onload = () => resolve(img);
     img.onerror = (err) => reject(err);
     img.src = src;
   });
 }
 
-/**
- * Slices a single sprite cell from a loaded tileset image, removes its flat white background
- * via border flood-fill, trims tight opaque bounds, and bottom-center grounds it onto a
- * uniform target canvas (`outSize x outSize`).
- */
 export function sliceCutoutSpriteCell(
   img: HTMLImageElement,
   cols: number,
   rows: number,
   col: number,
   row: number,
-  outSize = 384,
-  options: FloodFillOptions & {
-    insetPx?: number;
-    baselineRatio?: number;
-    fillHeightRatio?: number;
-    centerVertical?: boolean;
-  } = {},
+  outSize: number,
+  options: CutoutOptions = {},
 ): HTMLCanvasElement {
-  const rect = computeCellRect(
-    img.naturalWidth || img.width,
-    img.naturalHeight || img.height,
-    cols,
-    rows,
-    col,
-    row,
-    options.insetPx ?? 4,
-  );
+  const {
+    insetPx = 4,
+    whiteThreshold = 234,
+    maxChroma = 28,
+    clearEnclosedWhite = false,
+    stripTopRatio = 0,
+    stripMannequinSkin = false,
+    baselineRatio = 0.93,
+    centerVertical = false,
+    fillHeightRatio = 0.82,
+  } = options;
 
-  const rawCanvas = document.createElement('canvas');
-  rawCanvas.width = rect.w;
-  rawCanvas.height = rect.h;
-  const rawCtx = rawCanvas.getContext('2d', { willReadFrequently: true })!;
-  rawCtx.drawImage(img, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
+  const rect = computeCellRect(img.naturalWidth, img.naturalHeight, cols, rows, col, row, insetPx);
+  const work = document.createElement('canvas');
+  work.width = rect.w;
+  work.height = rect.h;
+  const wctx = work.getContext('2d', { willReadFrequently: true })!;
+  wctx.drawImage(img, rect.x, rect.y, rect.w, rect.h, 0, 0, rect.w, rect.h);
 
-  const imgData = rawCtx.getImageData(0, 0, rect.w, rect.h);
-  removeWhiteBackgroundFloodFill(imgData.data, rect.w, rect.h, options);
-  rawCtx.putImageData(imgData, 0, 0);
+  const imgData = wctx.getImageData(0, 0, rect.w, rect.h);
+  if (stripTopRatio > 0) {
+    const cutY = Math.min(rect.h, Math.floor(rect.h * stripTopRatio));
+    for (let y = 0; y < cutY; y++) {
+      for (let x = 0; x < rect.w; x++) {
+        imgData.data[(y * rect.w + x) * 4 + 3] = 0;
+      }
+    }
+  }
+  removeWhiteBackgroundFloodFill(imgData.data, rect.w, rect.h, whiteThreshold, maxChroma);
+  if (clearEnclosedWhite) {
+    clearEnclosedWhitePixels(imgData.data, rect.w, rect.h, whiteThreshold, maxChroma);
+  }
+  if (stripMannequinSkin) {
+    stripMannequinSkinPixels(imgData.data, rect.w, rect.h);
+  }
+  wctx.putImageData(imgData, 0, 0);
 
   const bounds = computeOpaqueBounds(imgData.data, rect.w, rect.h);
-  const outCanvas = document.createElement('canvas');
-  outCanvas.width = outSize;
-  outCanvas.height = outSize;
-  const outCtx = outCanvas.getContext('2d')!;
+  const out = document.createElement('canvas');
+  out.width = outSize;
+  out.height = outSize;
+  if (bounds.empty) return out;
 
-  if (bounds.empty) return outCanvas;
+  const octx = out.getContext('2d')!;
+  octx.imageSmoothingEnabled = true;
+  octx.imageSmoothingQuality = 'high';
 
-  const targetMaxH = outSize * (options.fillHeightRatio ?? 0.8);
-  const targetMaxW = outSize * 0.88;
-  const scale = Math.min(targetMaxH / bounds.height, targetMaxW / bounds.width);
+  const maxDrawH = outSize * fillHeightRatio;
+  const maxDrawW = outSize * 0.88;
+  const scale = Math.min(maxDrawH / bounds.height, maxDrawW / bounds.width);
   const drawW = bounds.width * scale;
   const drawH = bounds.height * scale;
-  const dx = (outSize - drawW) * 0.5;
-  const dy = options.centerVertical
+  const dstX = (outSize - drawW) * 0.5;
+  const dstY = centerVertical
     ? (outSize - drawH) * 0.5
-    : outSize * (options.baselineRatio ?? 0.92) - drawH;
+    : outSize * baselineRatio - drawH;
 
-  outCtx.imageSmoothingEnabled = true;
-  outCtx.imageSmoothingQuality = 'high';
-  outCtx.drawImage(
-    rawCanvas,
+  octx.drawImage(
+    work,
     bounds.minX,
     bounds.minY,
     bounds.width,
     bounds.height,
-    dx,
-    dy,
+    dstX,
+    dstY,
     drawW,
     drawH,
   );
-
-  return outCanvas;
+  return out;
 }
 
-/**
- * Slices a tileable quadrant from a tileset image and makes it 100% seamless via classic
- * offset-wrap diamond crossfade blending (zero edge seams AND zero mirror symmetry!).
- */
 export function sliceSeamlessTile(
   img: HTMLImageElement,
   cols: number,
@@ -628,85 +612,74 @@ export function sliceSeamlessTile(
   col: number,
   row: number,
   outSize = 512,
-  insetPx = 8,
+  insetPx = 10,
 ): HTMLCanvasElement {
-  const rect = computeCellRect(
-    img.naturalWidth || img.width,
-    img.naturalHeight || img.height,
-    cols,
-    rows,
-    col,
-    row,
-    insetPx,
-  );
+  const rect = computeCellRect(img.naturalWidth, img.naturalHeight, cols, rows, col, row, insetPx);
+  const raw = document.createElement('canvas');
+  raw.width = outSize;
+  raw.height = outSize;
+  const rctx = raw.getContext('2d')!;
+  rctx.imageSmoothingEnabled = true;
+  rctx.imageSmoothingQuality = 'high';
+  rctx.drawImage(img, rect.x, rect.y, rect.w, rect.h, 0, 0, outSize, outSize);
 
-  const srcCanvas = document.createElement('canvas');
-  srcCanvas.width = outSize;
-  srcCanvas.height = outSize;
-  const srcCtx = srcCanvas.getContext('2d', { willReadFrequently: true })!;
-  srcCtx.imageSmoothingEnabled = true;
-  srcCtx.imageSmoothingQuality = 'high';
-  srcCtx.drawImage(img, rect.x, rect.y, rect.w, rect.h, 0, 0, outSize, outSize);
-  const srcData = srcCtx.getImageData(0, 0, outSize, outSize).data;
-
-  const outCanvas = document.createElement('canvas');
-  outCanvas.width = outSize;
-  outCanvas.height = outSize;
-  const outCtx = outCanvas.getContext('2d')!;
-  const dstImg = outCtx.createImageData(outSize, outSize);
-  const dst = dstImg.data;
+  const out = document.createElement('canvas');
+  out.width = outSize;
+  out.height = outSize;
+  const octx = out.getContext('2d')!;
   const half = outSize >> 1;
 
-  for (let y = 0; y < outSize; y++) {
-    const wy = Math.sin((y / outSize) * Math.PI);
-    const wy2 = wy * wy;
-    const sy = (y + half) % outSize;
-    for (let x = 0; x < outSize; x++) {
-      const wx = Math.sin((x / outSize) * Math.PI);
-      const wA = wx * wx * wy2;
-      const sx = (x + half) % outSize;
+  octx.drawImage(raw, 0, 0, half, half, half, half, half, half);
+  octx.drawImage(raw, half, 0, half, half, 0, half, half, half);
+  octx.drawImage(raw, 0, half, half, half, half, 0, half, half);
+  octx.drawImage(raw, half, half, half, half, 0, 0, half, half);
 
-      const idxA = (y * outSize + x) * 4;
-      const idxB = (sy * outSize + sx) * 4;
+  const patch = document.createElement('canvas');
+  patch.width = outSize;
+  patch.height = outSize;
+  const pctx = patch.getContext('2d')!;
+  pctx.drawImage(raw, 0, 0);
 
-      const wB = 1 - wA;
-      dst[idxA] = Math.round(srcData[idxA] * wA + srcData[idxB] * wB);
-      dst[idxA + 1] = Math.round(srcData[idxA + 1] * wA + srcData[idxB + 1] * wB);
-      dst[idxA + 2] = Math.round(srcData[idxA + 2] * wA + srcData[idxB + 2] * wB);
-      dst[idxA + 3] = 255;
-    }
-  }
+  const mask = document.createElement('canvas');
+  mask.width = outSize;
+  mask.height = outSize;
+  const mctx = mask.getContext('2d')!;
+  const rad = mctx.createRadialGradient(half, half, outSize * 0.14, half, half, outSize * 0.49);
+  rad.addColorStop(0, 'rgba(255,255,255,1)');
+  rad.addColorStop(0.6, 'rgba(255,255,255,0.88)');
+  rad.addColorStop(1, 'rgba(255,255,255,0)');
+  mctx.fillStyle = rad;
+  mctx.fillRect(0, 0, outSize, outSize);
 
-  outCtx.putImageData(dstImg, 0, 0);
-  return outCanvas;
+  pctx.globalCompositeOperation = 'destination-in';
+  pctx.drawImage(mask, 0, 0);
+
+  octx.drawImage(patch, 0, 0);
+  return out;
 }
 
-/**
- * Generates a grayscale bump height canvas directly from a sliced albedo tile canvas.
- */
 export function deriveBumpCanvasFromAlbedo(albedo: HTMLCanvasElement): HTMLCanvasElement {
   const w = albedo.width;
   const h = albedo.height;
   const srcCtx = albedo.getContext('2d', { willReadFrequently: true })!;
-  const src = srcCtx.getImageData(0, 0, w, h);
+  const src = srcCtx.getImageData(0, 0, w, h).data;
 
-  const out = document.createElement('canvas');
-  out.width = w;
-  out.height = h;
-  const outCtx = out.getContext('2d')!;
-  const dst = outCtx.createImageData(w, h);
+  const bump = document.createElement('canvas');
+  bump.width = w;
+  bump.height = h;
+  const bctx = bump.getContext('2d')!;
+  const out = bctx.createImageData(w, h);
+  const dst = out.data;
 
-  for (let i = 0; i < src.data.length; i += 4) {
-    const lum = Math.round(
-      src.data[i] * 0.299 + src.data[i + 1] * 0.587 + src.data[i + 2] * 0.114,
-    );
-    const v = Math.max(0, Math.min(255, Math.round(128 + (lum - 128) * 1.45)));
-    dst.data[i] = v;
-    dst.data[i + 1] = v;
-    dst.data[i + 2] = v;
-    dst.data[i + 3] = 255;
+  for (let i = 0; i < w * h; i++) {
+    const o = i * 4;
+    const lum = (src[o] * 77 + src[o + 1] * 150 + src[o + 2] * 29) >> 8;
+    const val = Math.max(0, Math.min(255, Math.round((lum - 128) * 1.45 + 128)));
+    dst[o] = val;
+    dst[o + 1] = val;
+    dst[o + 2] = val;
+    dst[o + 3] = 255;
   }
-
-  outCtx.putImageData(dst, 0, 0);
-  return out;
+  bctx.putImageData(out, 0, 0);
+  return bump;
 }

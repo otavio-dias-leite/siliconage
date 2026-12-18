@@ -31,9 +31,17 @@ import {
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import type {
+  BeaconColorId,
   CharacterSlotData,
   ChibiAnimState,
+  HeldItemId,
+  LocationId,
+  RegionId,
   RemotePlayerPresence,
+  WorldActionEvent,
+  WorldEventKind,
+  WorldGlobalState,
+  WorldSlimeSyncState,
 } from './types';
 
 // Initialize Firebase SDK with explicit named Firestore Database ID!
@@ -132,7 +140,6 @@ export async function registerWithEmail(
   const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
   const cleanName = displayName.trim().slice(0, 40) || email.split('@')[0] || 'Viajante';
   await updateProfile(cred.user, { displayName: cleanName });
-  // Best-effort email verification dispatch
   sendEmailVerification(cred.user).catch(() => {});
   await ensureUserProfile(cred.user, cleanName);
   return cred.user;
@@ -231,7 +238,7 @@ export async function saveCharacterSlot(
   const ref = doc(db, 'users', uid, 'characters', slotId);
 
   const clampedName = slot.name.trim().slice(0, 24) || 'Viajante';
-  const clampedX = Math.max(-590, Math.min(590, Number(slot.posX) || 0));
+  const clampedX = Math.max(-590, Math.min(2590, Number(slot.posX) || 0));
   const clampedY = Math.max(-90, Math.min(290, Number(slot.posY) || 0));
   const clampedZ = Math.max(-590, Math.min(590, Number(slot.posZ) || 0));
 
@@ -288,20 +295,21 @@ export async function deleteCharacterSlot(uid: string, slotIndex: number): Promi
 }
 
 /**
- * Publishes live player transform, animation & equipment to the shared online world (`world_presence/{uid}`).
+ * Publishes live player transform, interior location, animation & exact held item to `world_presence/{uid}`.
  */
 export async function publishWorldPresence(
   uid: string,
   data: {
     characterName: string;
-    region: CharacterSlotData['region'];
+    region: RegionId;
+    location: LocationId;
     x: number;
     y: number;
     z: number;
     facingAngle: number;
     animState: ChibiAnimState;
     armorId: CharacterSlotData['armorId'];
-    weaponId: CharacterSlotData['weaponId'];
+    weaponId: HeldItemId;
     hairTone: CharacterSlotData['hairTone'];
     eyeTone: CharacterSlotData['eyeTone'];
   },
@@ -313,7 +321,8 @@ export async function publishWorldPresence(
       uid,
       characterName: data.characterName.trim().slice(0, 24) || 'Viajante',
       region: data.region,
-      x: Math.max(-590, Math.min(590, Number(data.x.toFixed(2)))),
+      location: data.location,
+      x: Math.max(-590, Math.min(2590, Number(data.x.toFixed(2)))),
       y: Math.max(-90, Math.min(290, Number(data.y.toFixed(2)))),
       z: Math.max(-590, Math.min(590, Number(data.z.toFixed(2)))),
       facingAngle: Math.max(-9.9, Math.min(9.9, Number(data.facingAngle.toFixed(3)))),
@@ -335,13 +344,12 @@ export async function clearWorldPresence(uid: string): Promise<void> {
   try {
     await deleteDoc(doc(db, 'world_presence', uid));
   } catch (error) {
-    // Best-effort cleanup on disconnect
     console.warn('Could not clear world presence:', path, error);
   }
 }
 
 /**
- * Subscribes in real time (`onSnapshot`) to ALL active online players in the shared world!
+ * Subscribes in real time (`onSnapshot`) to ALL active online players in the shared world & interiors!
  */
 export function subscribeWorldPresence(
   myUid: string,
@@ -351,7 +359,7 @@ export function subscribeWorldPresence(
   const liveQuery = query(
     collection(db, path),
     where('active', '==', true),
-    limit(30),
+    limit(40),
   );
 
   return onSnapshot(
@@ -364,20 +372,20 @@ export function subscribeWorldPresence(
         if (d.uid === myUid) return;
         const ts = d.updatedAt as Timestamp | null;
         const updatedMs = ts?.toMillis ? ts.toMillis() : now;
-        // Filter out disconnected stale records older than 2 minutes
         if (now - updatedMs > 120_000) return;
 
         remotes.push({
           uid: String(d.uid),
           characterName: String(d.characterName || 'Viajante'),
-          region: d.region || 'meadow',
+          region: (d.region as RegionId) || 'meadow',
+          location: (d.location as LocationId) || 'overworld',
           x: Number(d.x) || 0,
           y: Number(d.y) || 0,
           z: Number(d.z) || 0,
           facingAngle: Number(d.facingAngle) || 0,
-          animState: d.animState || 'idle',
+          animState: (d.animState as ChibiAnimState) || 'idle',
           armorId: d.armorId || 'none',
-          weaponId: d.weaponId || 'none',
+          weaponId: (d.weaponId as HeldItemId) || 'none',
           hairTone: d.hairTone || 'obsidian',
           eyeTone: d.eyeTone || 'crimson',
           active: true,
@@ -385,6 +393,207 @@ export function subscribeWorldPresence(
         });
       });
       onPlayers(remotes);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    },
+  );
+}
+
+/**
+ * Publishes shared slime HP / defeat / respawn so ANY player's attacks immediately impact the shared world!
+ */
+export async function publishWorldSlimeState(
+  uid: string,
+  characterName: string,
+  slime: WorldSlimeSyncState,
+): Promise<void> {
+  const path = `world_slimes/${slime.slimeId}`;
+  const ref = doc(db, 'world_slimes', slime.slimeId);
+  try {
+    await setDoc(ref, {
+      slimeId: slime.slimeId,
+      region: slime.region,
+      hp: Math.max(0, Math.min(20, Number(slime.hp.toFixed(2)))),
+      maxHp: Math.max(1, Math.min(20, Math.round(slime.maxHp))),
+      respawnAtMs: Math.max(0, Math.round(slime.respawnAtMs)),
+      lastHitByUid: uid,
+      lastHitByName: characterName.trim().slice(0, 24) || 'Viajante',
+      hitSeq: Math.max(0, Math.round(slime.hitSeq)),
+      x: Math.max(-590, Math.min(590, Number(slime.x.toFixed(2)))),
+      z: Math.max(-590, Math.min(590, Number(slime.z.toFixed(2)))),
+      active: true,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeWorldSlimes(
+  onSlimes: (slimes: WorldSlimeSyncState[]) => void,
+): Unsubscribe {
+  const path = 'world_slimes';
+  const liveQuery = query(
+    collection(db, path),
+    where('active', '==', true),
+    limit(40),
+  );
+  return onSnapshot(
+    liveQuery,
+    (snapshot) => {
+      const items: WorldSlimeSyncState[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        items.push({
+          slimeId: String(d.slimeId),
+          region: (d.region as RegionId) || 'meadow',
+          hp: Number(d.hp) || 0,
+          maxHp: Number(d.maxHp) || 3,
+          respawnAtMs: Number(d.respawnAtMs) || 0,
+          lastHitByUid: String(d.lastHitByUid || ''),
+          lastHitByName: String(d.lastHitByName || 'Viajante'),
+          hitSeq: Number(d.hitSeq) || 0,
+          x: Number(d.x) || 0,
+          z: Number(d.z) || 0,
+        });
+      });
+      onSlimes(items);
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.LIST, path);
+    },
+  );
+}
+
+/**
+ * Subscribes to the shared persistent Global World State (Silicon Beacon, Tavern Cheers, Total Slimes Slain).
+ */
+export function subscribeWorldGlobalState(
+  onState: (state: WorldGlobalState) => void,
+): Unsubscribe {
+  const path = 'world_state/global';
+  const ref = doc(db, 'world_state', 'global');
+  return onSnapshot(
+    ref,
+    (docSnap) => {
+      if (!docSnap.exists()) return;
+      const d = docSnap.data();
+      const ts = d.updatedAt as Timestamp | null;
+      onState({
+        beaconColor: (d.beaconColor as BeaconColorId) || 'cyan',
+        totalSlimesSlain: Number(d.totalSlimesSlain) || 0,
+        tavernCheersCount: Number(d.tavernCheersCount) || 0,
+        lastHeroUid: String(d.lastHeroUid || ''),
+        lastHeroName: String(d.lastHeroName || 'Mundo'),
+        lastActionText: String(d.lastActionText || 'O mundo pulsa em silício.'),
+        updatedAtMs: ts?.toMillis ? ts.toMillis() : Date.now(),
+      });
+    },
+    (error) => {
+      handleFirestoreError(error, OperationType.GET, path);
+    },
+  );
+}
+
+export async function publishWorldGlobalState(
+  uid: string,
+  characterName: string,
+  next: {
+    beaconColor: BeaconColorId;
+    totalSlimesSlain: number;
+    tavernCheersCount: number;
+    lastActionText: string;
+  },
+): Promise<void> {
+  const path = 'world_state/global';
+  const ref = doc(db, 'world_state', 'global');
+  try {
+    await setDoc(ref, {
+      beaconColor: next.beaconColor,
+      totalSlimesSlain: Math.max(0, Math.min(99999999, Math.round(next.totalSlimesSlain))),
+      tavernCheersCount: Math.max(0, Math.min(99999999, Math.round(next.tavernCheersCount))),
+      lastHeroUid: uid,
+      lastHeroName: characterName.trim().slice(0, 24) || 'Viajante',
+      lastActionText: next.lastActionText.trim().slice(0, 96) || 'Ação no mundo',
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+/**
+ * Broadcasts a live world action event (Slime Kill, Tavern Round, Beacon Pulse, Arrival)
+ * so EVERY online player sees the world react in real time!
+ */
+export async function publishWorldActionEvent(
+  uid: string,
+  event: {
+    actorName: string;
+    kind: WorldEventKind;
+    region: RegionId;
+    location: LocationId;
+    x: number;
+    z: number;
+    message: string;
+    accentHex: string;
+  },
+): Promise<void> {
+  const eventId = `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  const path = `world_events/${eventId}`;
+  const ref = doc(db, 'world_events', eventId);
+  try {
+    await setDoc(ref, {
+      actorUid: uid,
+      actorName: event.actorName.trim().slice(0, 24) || 'Viajante',
+      kind: event.kind,
+      region: event.region,
+      location: event.location,
+      x: Math.max(-590, Math.min(2590, Number(event.x.toFixed(1)))),
+      z: Math.max(-590, Math.min(590, Number(event.z.toFixed(1)))),
+      message: event.message.trim().slice(0, 100),
+      accentHex: event.accentHex.slice(0, 12),
+      active: true,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export function subscribeWorldActionEvents(
+  onEvents: (events: WorldActionEvent[]) => void,
+): Unsubscribe {
+  const path = 'world_events';
+  const liveQuery = query(
+    collection(db, path),
+    where('active', '==', true),
+    limit(25),
+  );
+  return onSnapshot(
+    liveQuery,
+    (snapshot) => {
+      const items: WorldActionEvent[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        const ts = d.createdAt as Timestamp | null;
+        items.push({
+          id: docSnap.id,
+          actorUid: String(d.actorUid || ''),
+          actorName: String(d.actorName || 'Viajante'),
+          kind: (d.kind as WorldEventKind) || 'beacon_pulse',
+          region: (d.region as RegionId) || 'meadow',
+          location: (d.location as LocationId) || 'overworld',
+          x: Number(d.x) || 0,
+          z: Number(d.z) || 0,
+          message: String(d.message || ''),
+          accentHex: String(d.accentHex || '#22d3ee'),
+          createdAtMs: ts?.toMillis ? ts.toMillis() : Date.now(),
+        });
+      });
+      items.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onEvents(items.slice(0, 8));
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, path);

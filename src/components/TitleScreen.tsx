@@ -35,7 +35,7 @@ export function TitleScreen({
         <h1 className="ink-outline-text text-5xl sm:text-6xl font-extrabold tracking-tight text-white leading-none">
           SILICON AGE
         </h1>
-        <p className="mt-3 text-sm sm:text-base font-semibold text-white drop-shadow-[0_2px_2px_rgba(16,14,20,0.85)]">
+        <p className="mt-3 inline-block rounded bg-stone-950/65 px-3 py-1.5 border border-white/15 backdrop-blur-xs text-sm sm:text-base font-semibold text-stone-100">
           Mundo aberto online em 2.5D · Pradaria, Magma, Vento e Mar Infinito
         </p>
 

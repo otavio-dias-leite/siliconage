@@ -1,71 +1,79 @@
 import * as THREE from 'three';
+import { HELD_ITEMS } from './ItemCatalog';
 import {
+  computeHandSocket,
   loadImageElement,
   selectArmorLayerPlacement,
   selectChibiFrameSpec,
   sliceCutoutSpriteCell,
 } from './TilesetSlicer';
 import type {
-  ArmorId,
   CharacterAppearance,
   ChibiAnimState,
+  HeldItemId,
+  NpcRole,
   PlayerState,
   SpriteDirection,
-  WeaponId,
 } from './types';
 
 import baseUnarmoredUrl from '../assets/images/chibi_base_unarmored_1797623973427.jpg';
+import walk8DirUrl from '../assets/images/chibi_8dir_walk_sheet_1797625852327.jpg';
 import armorLayerUrl from '../assets/images/armor_layer_tileset_1797623972214.jpg';
 import weaponsFpsUrl from '../assets/images/weapons_fps_tileset_1797623973473.jpg';
+import heldItemsUrl from '../assets/images/held_items_2d_tileset_1797625857477.jpg';
+import npcsTilesetUrl from '../assets/images/npcs_chibi_tileset_1797625854842.jpg';
 
-export const BASE_UNARMORED_TILESET_URL = baseUnarmoredUrl;
-export const ARMOR_LAYER_TILESET_URL = armorLayerUrl;
-export const WEAPONS_FPS_TILESET_URL = weaponsFpsUrl;
-
-interface SharedLayeredAtlas {
-  baseFrames: HTMLCanvasElement[][]; // 4x4 standardized unarmored chibi frames
-  armorPlates: HTMLCanvasElement[]; // 4 independent gothic steel torso armor overlays
-  armorCapes: HTMLCanvasElement[]; // 4 independent flowing tattered crimson cape overlays
-  weapons3P: Record<Exclude<WeaponId, 'none'>, HTMLCanvasElement>;
-  weapons1P: Record<Exclude<WeaponId, 'none'>, HTMLCanvasElement>;
+export interface SharedLayeredAtlas {
+  baseFrames: HTMLCanvasElement[][]; // 4x4 idle/back/attack base
+  walk8Frames: HTMLCanvasElement[][]; // 4x4 true 8-direction walk cycles (S, SE, E, NE + mirrored SW, W, NW)
+  armorPlates: HTMLCanvasElement[];
+  armorCapes: HTMLCanvasElement[];
+  items3P: Record<Exclude<HeldItemId, 'none'>, HTMLCanvasElement>;
+  items1P: Record<Exclude<HeldItemId, 'none'>, HTMLCanvasElement>;
+  npcBodies: Record<NpcRole, HTMLCanvasElement>;
 }
 
 let atlasPromise: Promise<SharedLayeredAtlas> | null = null;
 let cachedAtlas: SharedLayeredAtlas | null = null;
 
 /**
- * Loads & slices ALL 3 independent character layer tilesets ONCE globally and caches them
- * so the local player, character creator preview, FPS viewmodel, and ALL online players
- * share zero-duplication crisp sliced sprite sheets!
+ * Loads & slices ALL character, 8-way walk, armor/cape, NPC, and 6 hand-held item tilesets ONCE globally!
  */
 export function loadSharedLayeredAtlas(): Promise<SharedLayeredAtlas> {
   if (cachedAtlas) return Promise.resolve(cachedAtlas);
   if (atlasPromise) return atlasPromise;
 
   atlasPromise = Promise.all([
-    loadImageElement(BASE_UNARMORED_TILESET_URL),
-    loadImageElement(ARMOR_LAYER_TILESET_URL),
-    loadImageElement(WEAPONS_FPS_TILESET_URL),
-  ]).then(([baseImg, armorImg, weaponImg]) => {
-    // 1. Slice standardized 4x4 UNARMORED Chibi base sheet
-    const baseFrames: HTMLCanvasElement[][] = [];
-    for (let r = 0; r < 4; r++) {
-      const rowArr: HTMLCanvasElement[] = [];
-      for (let c = 0; c < 4; c++) {
-        rowArr.push(
-          sliceCutoutSpriteCell(baseImg, 4, 4, c, r, 420, {
-            insetPx: 4,
-            whiteThreshold: 234,
-            maxChroma: 30,
-            baselineRatio: 0.93,
-            fillHeightRatio: 0.8,
-          }),
-        );
+    loadImageElement(baseUnarmoredUrl),
+    loadImageElement(walk8DirUrl),
+    loadImageElement(armorLayerUrl),
+    loadImageElement(weaponsFpsUrl),
+    loadImageElement(heldItemsUrl),
+    loadImageElement(npcsTilesetUrl),
+  ]).then(([baseImg, walk8Img, armorImg, weaponImg, itemsImg, npcsImg]) => {
+    const sliceGrid4x4 = (img: HTMLImageElement) => {
+      const grid: HTMLCanvasElement[][] = [];
+      for (let r = 0; r < 4; r++) {
+        const rowArr: HTMLCanvasElement[] = [];
+        for (let c = 0; c < 4; c++) {
+          rowArr.push(
+            sliceCutoutSpriteCell(img, 4, 4, c, r, 420, {
+              insetPx: 4,
+              whiteThreshold: 234,
+              maxChroma: 30,
+              baselineRatio: 0.93,
+              fillHeightRatio: 0.8,
+            }),
+          );
+        }
+        grid.push(rowArr);
       }
-      baseFrames.push(rowArr);
-    }
+      return grid;
+    };
 
-    // 2. Slice Row 0 of Armor Layer tileset (4 independent gothic plate chest/pauldron overlays)
+    const baseFrames = sliceGrid4x4(baseImg);
+    const walk8Frames = sliceGrid4x4(walk8Img);
+
     const armorPlates: HTMLCanvasElement[] = [];
     for (let c = 0; c < 4; c++) {
       armorPlates.push(
@@ -80,8 +88,6 @@ export function loadSharedLayeredAtlas(): Promise<SharedLayeredAtlas> {
       );
     }
 
-    // 3. Slice Row 1 of Armor Layer tileset (4 independent flowing tattered crimson cape overlays)
-    // Strip mannequin heads above cape collars cleanly on side (col 1) & 3/4 back (col 3)!
     const capeTopStrips = [0.16, 0.48, 0.14, 0.5];
     const armorCapes: HTMLCanvasElement[] = [];
     for (let c = 0; c < 4; c++) {
@@ -98,42 +104,125 @@ export function loadSharedLayeredAtlas(): Promise<SharedLayeredAtlas> {
       );
     }
 
-    // 4. Slice 2x2 Independent Weapons & First-Person Held Viewmodels (inset 16px trims thin grid divider!)
-    const weapons3P = {
-      gothic_sword: sliceCutoutSpriteCell(weaponImg, 2, 2, 0, 0, 320, {
-        insetPx: 16,
+    // Slice ALL 6 held items (2 swords from weapons_fps + 4 items from held_items_2d_tileset!)
+    const sword3P = sliceCutoutSpriteCell(weaponImg, 2, 2, 0, 0, 320, {
+      insetPx: 16,
+      whiteThreshold: 234,
+      maxChroma: 28,
+      centerVertical: true,
+      fillHeightRatio: 0.9,
+    });
+    const silicon3P = sliceCutoutSpriteCell(weaponImg, 2, 2, 1, 0, 320, {
+      insetPx: 16,
+      whiteThreshold: 234,
+      maxChroma: 28,
+      centerVertical: true,
+      fillHeightRatio: 0.9,
+    });
+    const hammer3P = sliceCutoutSpriteCell(itemsImg, 2, 2, 0, 0, 320, {
+      insetPx: 16,
+      whiteThreshold: 234,
+      maxChroma: 28,
+      centerVertical: true,
+      fillHeightRatio: 0.9,
+    });
+    const staff3P = sliceCutoutSpriteCell(itemsImg, 2, 2, 1, 0, 320, {
+      insetPx: 16,
+      whiteThreshold: 234,
+      maxChroma: 28,
+      centerVertical: true,
+      fillHeightRatio: 0.9,
+    });
+    const mug3P = sliceCutoutSpriteCell(itemsImg, 2, 2, 0, 1, 300, {
+      insetPx: 16,
+      whiteThreshold: 234,
+      maxChroma: 28,
+      centerVertical: true,
+      fillHeightRatio: 0.86,
+    });
+    const potion3P = sliceCutoutSpriteCell(itemsImg, 2, 2, 1, 1, 300, {
+      insetPx: 16,
+      whiteThreshold: 234,
+      maxChroma: 28,
+      centerVertical: true,
+      fillHeightRatio: 0.86,
+    });
+
+    const items3P: Record<Exclude<HeldItemId, 'none'>, HTMLCanvasElement> = {
+      gothic_sword: sword3P,
+      silicon_blade: silicon3P,
+      forge_hammer: hammer3P,
+      silicon_staff: staff3P,
+      mead_mug: mug3P,
+      health_potion: potion3P,
+    };
+
+    const sword1P = sliceCutoutSpriteCell(weaponImg, 2, 2, 0, 1, 460, {
+      insetPx: 16,
+      whiteThreshold: 234,
+      maxChroma: 28,
+      baselineRatio: 0.99,
+      fillHeightRatio: 0.94,
+    });
+    const silicon1P = sliceCutoutSpriteCell(weaponImg, 2, 2, 1, 1, 460, {
+      insetPx: 16,
+      whiteThreshold: 234,
+      maxChroma: 28,
+      baselineRatio: 0.99,
+      fillHeightRatio: 0.94,
+    });
+
+    // For Hammer, Staff, Mead Mug & Potion in 1st-Person, render crisp 460px viewmodel
+    const items1P: Record<Exclude<HeldItemId, 'none'>, HTMLCanvasElement> = {
+      gothic_sword: sword1P,
+      silicon_blade: silicon1P,
+      forge_hammer: hammer3P,
+      silicon_staff: staff3P,
+      mead_mug: mug3P,
+      health_potion: potion3P,
+    };
+
+    // Slice 2x2 NPC Chibis (all standing with open outstretched hand at matching height!)
+    const npcBodies: Record<NpcRole, HTMLCanvasElement> = {
+      barkeep: sliceCutoutSpriteCell(npcsImg, 2, 2, 0, 0, 440, {
+        insetPx: 8,
         whiteThreshold: 234,
         maxChroma: 28,
-        centerVertical: true,
-        fillHeightRatio: 0.9,
+        baselineRatio: 0.93,
+        fillHeightRatio: 0.82,
       }),
-      silicon_blade: sliceCutoutSpriteCell(weaponImg, 2, 2, 1, 0, 320, {
-        insetPx: 16,
+      blacksmith: sliceCutoutSpriteCell(npcsImg, 2, 2, 1, 0, 440, {
+        insetPx: 8,
         whiteThreshold: 234,
         maxChroma: 28,
-        centerVertical: true,
-        fillHeightRatio: 0.9,
+        baselineRatio: 0.93,
+        fillHeightRatio: 0.82,
+      }),
+      alchemist: sliceCutoutSpriteCell(npcsImg, 2, 2, 0, 1, 440, {
+        insetPx: 8,
+        whiteThreshold: 234,
+        maxChroma: 28,
+        baselineRatio: 0.93,
+        fillHeightRatio: 0.82,
+      }),
+      conductor: sliceCutoutSpriteCell(npcsImg, 2, 2, 1, 1, 440, {
+        insetPx: 8,
+        whiteThreshold: 234,
+        maxChroma: 28,
+        baselineRatio: 0.93,
+        fillHeightRatio: 0.82,
       }),
     };
 
-    const weapons1P = {
-      gothic_sword: sliceCutoutSpriteCell(weaponImg, 2, 2, 0, 1, 460, {
-        insetPx: 16,
-        whiteThreshold: 234,
-        maxChroma: 28,
-        baselineRatio: 0.99,
-        fillHeightRatio: 0.94,
-      }),
-      silicon_blade: sliceCutoutSpriteCell(weaponImg, 2, 2, 1, 1, 460, {
-        insetPx: 16,
-        whiteThreshold: 234,
-        maxChroma: 28,
-        baselineRatio: 0.99,
-        fillHeightRatio: 0.94,
-      }),
+    cachedAtlas = {
+      baseFrames,
+      walk8Frames,
+      armorPlates,
+      armorCapes,
+      items3P,
+      items1P,
+      npcBodies,
     };
-
-    cachedAtlas = { baseFrames, armorPlates, armorCapes, weapons3P, weapons1P };
     return cachedAtlas;
   });
 
@@ -145,12 +234,35 @@ export function getCachedLayeredAtlas(): SharedLayeredAtlas | null {
 }
 
 /**
- * Composites ALL 4 independent animated layers onto a 512x512 canvas so they form ONE unified figure:
- *  Layer 1 (Back): Independent billowing Cape layer (behind body in front/3/4/side views)
- *  Layer 2 (Base): Standardized Unarmored Chibi body animation frame
- *  Layer 3 (Armor): Independent Gothic Steel Plate + Pauldrons + Belt animating with subtle inertia lag
- *  Layer 4 (Over-Cape): Full tattered crimson cape with black winged crest (in back N/NE/NW views)
- *  Layer 5 (Weapon): Independent Sword / Silicon Nanoblade pivoting at hand socket with swing arcs!
+ * Draws ANY equipped item/weapon locked 100% onto the computed hand socket!
+ */
+function drawItemAtHandSocket(
+  ctx: CanvasRenderingContext2D,
+  atlas: SharedLayeredAtlas,
+  itemId: HeldItemId,
+  socket: { x: number; y: number; rot: number; scale: number },
+) {
+  if (itemId === 'none') return;
+  const itemImg = atlas.items3P[itemId];
+  if (!itemImg) return;
+  const spec = HELD_ITEMS[itemId];
+
+  ctx.save();
+  ctx.translate(socket.x, socket.y);
+  ctx.rotate(socket.rot + spec.baseRotOffset);
+  const s = spec.drawScale * socket.scale;
+  ctx.scale(s, s);
+  ctx.drawImage(
+    itemImg,
+    -itemImg.width * spec.gripX,
+    -itemImg.height * spec.gripY,
+  );
+  ctx.restore();
+}
+
+/**
+ * Composites ALL layers of our 8-direction Chibi onto a 512x512 canvas so body, armor, cape,
+ * and ANY hand-attached item form ONE unified, 100% hand-synchronized figure across all 8 faces!
  */
 export function compositeLayeredChibi(
   ctx: CanvasRenderingContext2D,
@@ -179,16 +291,25 @@ export function compositeLayeredChibi(
     params.attackCombo,
     params.attackProgress,
   );
-  const baseFrame = atlas.baseFrames[spec.row]?.[spec.col];
+  const grid = spec.sheet === 'walk8' ? atlas.walk8Frames : atlas.baseFrames;
+  const baseFrame = grid[spec.row]?.[spec.col] ?? atlas.baseFrames[0][0];
   if (!baseFrame) return;
 
   const armorPlace = selectArmorLayerPlacement(params.direction);
-  const hasArmor: boolean = params.appearance.armorId === 'gothic_plate';
-  const weaponId: WeaponId = params.appearance.weaponId;
-  const isMoving = params.animState === 'walk' || params.animState === 'run' || params.animState === 'dash';
-  const isBackView = params.direction === 'N' || params.direction === 'NE' || params.direction === 'NW';
+  const handSocket = computeHandSocket(
+    params.direction,
+    params.animState,
+    spec.animPhase8,
+    params.animTime,
+    params.attackCombo,
+    params.attackProgress,
+  );
 
-  // Independent secondary motion waves for Armor Plate & Cape cloth!
+  const hasArmor = params.appearance.armorId === 'gothic_plate';
+  const itemId = params.appearance.weaponId;
+  const isMoving =
+    params.animState === 'walk' || params.animState === 'run' || params.animState === 'dash';
+
   const capeSwayRad =
     Math.sin(params.animTime * (isMoving ? 10.5 : 3.4) + params.gaitPhase * 0.5) *
       (isMoving ? 0.14 : 0.045) +
@@ -196,13 +317,12 @@ export function compositeLayeredChibi(
   const capeStretchY = 1 + Math.sin(params.animTime * 6.5) * (isMoving ? 0.05 : 0.015);
   const plateBounceY =
     Math.sin(params.animTime * 3.1 - 0.5) * 2.2 +
-    (isMoving ? -Math.abs(Math.sin(params.gaitPhase - 0.35)) * 5.5 : 0);
+    (isMoving ? -Math.abs(Math.sin(params.gaitPhase - 0.35)) * 5.2 : 0);
 
   const pivotX = W * 0.5;
   const pivotY = H * 0.92;
   const baseDrawSize = 456;
 
-  // Hair tint subtle filter for player customization
   const hairFilter =
     params.appearance.hairTone === 'crimson'
       ? 'hue-rotate(-14deg) saturate(1.18)'
@@ -224,7 +344,12 @@ export function compositeLayeredChibi(
       params.scaleY * spec.stretchY,
     );
 
-    // LAYER 1: Independent Back Cape (behind unarmored body in S, SE, SW, E, W)
+    // BACK HAND ITEM (when facing away in N/NE/NW so sword/staff sits naturally behind shoulder!)
+    if (itemId !== 'none' && handSocket.zOrder === 'back') {
+      drawItemAtHandSocket(ctx, atlas, itemId, handSocket);
+    }
+
+    // LAYER 1: Independent Back Cape
     if (hasArmor && !armorPlace.capeInFront) {
       const capeImg = atlas.armorCapes[armorPlace.capeCol];
       if (capeImg) {
@@ -237,7 +362,7 @@ export function compositeLayeredChibi(
       }
     }
 
-    // LAYER 2: Standardized Unarmored Chibi Base Body
+    // LAYER 2: Standardized 8-Direction Unarmored Chibi Base Body
     ctx.save();
     if (hairFilter !== 'none') ctx.filter = hairFilter;
     ctx.drawImage(
@@ -249,7 +374,7 @@ export function compositeLayeredChibi(
     );
     ctx.restore();
 
-    // LAYER 3: Independent Gothic Plate Armor Torso + Pauldrons + Belt (animates with inertia!)
+    // LAYER 3: Independent Gothic Plate Armor Torso + Pauldrons + Belt
     if (hasArmor) {
       const plateImg = atlas.armorPlates[armorPlace.plateCol];
       if (plateImg) {
@@ -261,7 +386,7 @@ export function compositeLayeredChibi(
       }
     }
 
-    // LAYER 4: Independent Over-Back Crimson Cape with Black Winged Crest (in N, NE, NW)
+    // LAYER 4: Independent Over-Back Crimson Cape (in N, NE, NW)
     if (hasArmor && armorPlace.capeInFront) {
       const capeImg = atlas.armorCapes[armorPlace.capeCol];
       if (capeImg) {
@@ -274,50 +399,67 @@ export function compositeLayeredChibi(
       }
     }
 
-    // LAYER 5: Independent Weapon Layer (Gothic Broadsword or Silicon Nanoblade)
-    if (weaponId !== 'none') {
-      const weaponImg = atlas.weapons3P[weaponId];
-      if (weaponImg) {
-        const isAttack = params.animState === 'attack' && params.attackProgress >= 0;
-        // Compute independent hand pivot & dynamic swing rotation!
-        let handX = isBackView ? 58 : params.direction === 'E' || params.direction === 'W' ? 46 : 64;
-        let handY = -126 + plateBounceY * 0.8;
-        let rot =
-          Math.sin(params.animTime * (isMoving ? 9.5 : 3.2)) * (isMoving ? 0.16 : 0.05) + 0.12;
-
-        if (isAttack) {
-          const p = params.attackProgress;
-          // Crisp windup -> explosive cleave -> follow-through!
-          const swingAngle =
-            p < 0.22
-              ? -1.15 * (p / 0.22)
-              : p < 0.58
-                ? -1.15 + 2.65 * ((p - 0.22) / 0.36)
-                : 1.5 - 0.45 * ((p - 0.58) / 0.42);
-          rot = params.attackCombo === 2 ? -swingAngle * 0.85 : swingAngle;
-          handX += 26 * Math.sin(Math.min(1, p * 1.4) * Math.PI);
-          handY -= 12 * Math.sin(p * Math.PI);
-        }
-
-        ctx.save();
-        ctx.translate(handX, handY);
-        ctx.rotate(rot);
-        const wScale = 0.54;
-        ctx.scale(wScale, wScale);
-        // Pivot around the weapon's hilt (lower-left corner of the diagonal weapon sprite!)
-        ctx.drawImage(weaponImg, -weaponImg.width * 0.18, -weaponImg.height * 0.82);
-        ctx.restore();
-      }
+    // LAYER 5: FRONT HAND ITEM (locked 100% onto moving hand socket!)
+    if (itemId !== 'none' && handSocket.zOrder === 'front') {
+      drawItemAtHandSocket(ctx, atlas, itemId, handSocket);
     }
 
     ctx.restore();
   };
 
-  // Subtle ghost afterimage during Dash using the unified layered figure
   if (params.animState === 'dash') {
     drawUnifiedStack(0.3, spec.flipX ? 28 : -28);
   }
   drawUnifiedStack(1.0, 0);
+}
+
+/**
+ * Composites an illustrated 2D Chibi NPC with their assigned item 100% locked onto their
+ * outstretched right hand, gently breathing & bobbing together as one unified figure!
+ */
+export function compositeNpcWithHandItem(
+  ctx: CanvasRenderingContext2D,
+  atlas: SharedLayeredAtlas,
+  role: NpcRole,
+  heldItem: HeldItemId,
+  elapsed: number,
+  seedPhase = 0,
+): void {
+  const W = ctx.canvas.width;
+  const H = ctx.canvas.height;
+  ctx.clearRect(0, 0, W, H);
+
+  const body = atlas.npcBodies[role];
+  if (!body) return;
+
+  const breath = Math.sin(elapsed * 2.6 + seedPhase);
+  const bobPx = breath * 2.6;
+  const pivotX = W * 0.5;
+  const pivotY = H * 0.92;
+  const drawSize = 456;
+
+  ctx.save();
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  ctx.translate(pivotX, pivotY + bobPx);
+  ctx.scale(1 + breath * 0.01, 1 - breath * 0.012);
+
+  // NPC body
+  ctx.drawImage(body, -drawSize * 0.5, -drawSize * 0.93, drawSize, drawSize);
+
+  // Synchronized item locked directly onto the NPC's outstretched right palm!
+  if (heldItem !== 'none') {
+    const handX = role === 'alchemist' ? 116 : role === 'conductor' ? 118 : 122;
+    const handY = role === 'barkeep' ? -156 : role === 'blacksmith' ? -158 : -144;
+    drawItemAtHandSocket(ctx, atlas, heldItem, {
+      x: handX,
+      y: handY + breath * 2.5,
+      rot: Math.sin(elapsed * 2.6 + seedPhase - 0.4) * 0.09,
+      scale: 0.96,
+    });
+  }
+
+  ctx.restore();
 }
 
 export interface LayeredChibiActor {
@@ -334,25 +476,31 @@ export interface LayeredChibiActor {
   dispose: () => void;
 }
 
-function makeNameTagTexture(label: string): THREE.CanvasTexture {
+export function makeNameTagTexture(label: string, accentColor = '#e63946'): THREE.CanvasTexture {
   const c = document.createElement('canvas');
-  c.width = 256;
-  c.height = 56;
+  c.width = 420;
+  c.height = 58;
   const ctx = c.getContext('2d')!;
-  ctx.clearRect(0, 0, 256, 56);
-  ctx.fillStyle = 'rgba(18, 16, 24, 0.82)';
-  ctx.strokeStyle = '#e63946';
+  ctx.clearRect(0, 0, 420, 58);
+
+  const cleanLabel = label.slice(0, 34);
+  ctx.font = '700 18px "JetBrains Mono", monospace';
+  const measured = ctx.measureText(cleanLabel).width;
+  const boxW = Math.min(404, Math.max(180, Math.ceil(measured) + 34));
+  const boxX = (420 - boxW) * 0.5;
+
+  ctx.fillStyle = 'rgba(18, 16, 24, 0.88)';
+  ctx.strokeStyle = accentColor;
   ctx.lineWidth = 3;
   ctx.beginPath();
-  ctx.roundRect(14, 8, 228, 40, 6);
+  ctx.roundRect(boxX, 9, boxW, 40, 7);
   ctx.fill();
   ctx.stroke();
 
   ctx.fillStyle = '#fffdf8';
-  ctx.font = '700 20px "JetBrains Mono", monospace';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(label.slice(0, 18), 128, 29);
+  ctx.fillText(cleanLabel, 210, 30, boxW - 22);
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -360,10 +508,6 @@ function makeNameTagTexture(label: string): THREE.CanvasTexture {
   return tex;
 }
 
-/**
- * Creates a reusable 2.5D Three.js Layered Chibi Actor (used for BOTH the local player
- * AND every remote multiplayer player in the shared online world!).
- */
 export function createLayeredChibiActor(
   contactShadowTex: THREE.CanvasTexture,
   initialNameTag?: string,
@@ -379,7 +523,6 @@ export function createLayeredChibiActor(
   texture.magFilter = THREE.LinearFilter;
   texture.generateMipmaps = false;
 
-  // Kick off shared atlas load immediately
   loadSharedLayeredAtlas().catch((err) => console.error('Layered atlas load error:', err));
 
   const group = new THREE.Group();
@@ -410,7 +553,6 @@ export function createLayeredChibiActor(
   spriteMesh.renderOrder = 2;
   group.add(spriteMesh);
 
-  // Optional floating multiplayer nameplate
   let nameMesh: THREE.Mesh | null = null;
   let nameTex: THREE.CanvasTexture | null = null;
   let currentLabel = '';
@@ -421,7 +563,7 @@ export function createLayeredChibiActor(
     if (nameTex) nameTex.dispose();
     nameTex = makeNameTagTexture(label);
     if (!nameMesh) {
-      const geo = new THREE.PlaneGeometry(1.9, 0.42);
+      const geo = new THREE.PlaneGeometry(2.05, 0.42);
       const mat = new THREE.MeshBasicMaterial({
         map: nameTex,
         transparent: true,

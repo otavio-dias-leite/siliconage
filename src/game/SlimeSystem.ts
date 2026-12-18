@@ -1,21 +1,22 @@
 import * as THREE from 'three';
 import { loadImageElement, sliceCutoutSpriteCell } from './TilesetSlicer';
 import { REGIONS, baseTerrainHeightAt } from './WorldRegions';
-import type { RegionId } from './types';
+import type { RegionId, WorldSlimeSyncState } from './types';
 
 import slimesTilesetUrl from '../assets/images/slimes_elemental_tileset_1797623975597.jpg';
 
 export const SLIMES_TILESET_URL = slimesTilesetUrl;
 
 const BIOME_ROW_MAP: Record<RegionId, number> = {
-  meadow: 0, // Primary Meadow Green Slimes
-  magma: 1, // Magma Fire Slimes
-  mountains: 2, // Mountain Wind Slimes
-  beach: 3, // Beach Water Slimes
+  meadow: 0,
+  magma: 1,
+  mountains: 2,
+  beach: 3,
 };
 
 interface SlimeEntity {
   id: number;
+  slimeId: string;
   region: RegionId;
   homeX: number;
   homeZ: number;
@@ -30,7 +31,8 @@ interface SlimeEntity {
   hp: number;
   maxHp: number;
   hitFlash: number;
-  respawnTimer: number;
+  hitSeq: number;
+  respawnAtMs: number;
   mesh: THREE.Mesh;
   shadow: THREE.Mesh;
   mat: THREE.MeshBasicMaterial;
@@ -39,7 +41,9 @@ interface SlimeEntity {
 export interface SlimeCombatResult {
   hits: number;
   defeated: number;
+  defeatedRegions: RegionId[];
   hitPositions: Array<{ x: number; y: number; z: number; colorHex: number }>;
+  changedSlimes: WorldSlimeSyncState[];
 }
 
 export interface SlimeWorldSystem {
@@ -51,7 +55,14 @@ export interface SlimeWorldSystem {
     facingAngle: number,
     damage: number,
     reach: number,
+    attackerUid: string,
+    attackerName: string,
   ) => SlimeCombatResult;
+  applyRemoteSlimeStates: (
+    states: WorldSlimeSyncState[],
+    myUid: string,
+    onRemoteImpact?: (x: number, y: number, z: number, colorHex: number) => void,
+  ) => void;
   dispose: () => void;
 }
 
@@ -63,18 +74,13 @@ const SLIME_COLORS: Record<RegionId, number> = {
 };
 
 /**
- * Spawns and animates elemental 2D sprite slimes across ALL 4 biomes using real-time
- * sliced 4x4 animation frames from `slimes_elemental_tileset`:
- *  - Pradaria Primária -> Meadow Green Slimes
- *  - Região de Magma -> Fire Magma Slimes
- *  - Montanhas do Vento -> Wind Cyclone Slimes
- *  - Praia de Cristal -> Water Ocean Slimes
+ * Spawns and animates elemental 2D sprite slimes across ALL 4 biomes,
+ * synchronized in real time across ALL online players via Firestore `world_slimes`!
  */
 export function createSlimeWorldSystem(contactShadowTex: THREE.CanvasTexture): SlimeWorldSystem {
   const root = new THREE.Group();
   let disposed = false;
 
-  // 4 biomes x 4 bounce animation frames -> shared Three.js CanvasTextures
   const frameTextures: THREE.CanvasTexture[][] = [];
   const placeholderCanvas = document.createElement('canvas');
   placeholderCanvas.width = 256;
@@ -90,7 +96,6 @@ export function createSlimeWorldSystem(contactShadowTex: THREE.CanvasTexture): S
     frameTextures.push(rowTex);
   }
 
-  // Slice all 16 elemental slime frames on the fly!
   loadImageElement(SLIMES_TILESET_URL)
     .then((img) => {
       if (disposed) return;
@@ -111,6 +116,7 @@ export function createSlimeWorldSystem(contactShadowTex: THREE.CanvasTexture): S
     .catch((err) => console.error('Failed to load slimes tileset:', err));
 
   const slimes: SlimeEntity[] = [];
+  const slimeById = new Map<string, SlimeEntity>();
   const spriteGeo = new THREE.PlaneGeometry(1.55, 1.55);
   spriteGeo.translate(0, 0.72, 0);
   const shadowGeo = new THREE.CircleGeometry(0.55, 18);
@@ -122,7 +128,6 @@ export function createSlimeWorldSystem(contactShadowTex: THREE.CanvasTexture): S
     depthWrite: false,
   });
 
-  // Deterministic spawn layout around each region's disembark clearing (safe outside vehicles!)
   const regions: RegionId[] = ['meadow', 'magma', 'mountains', 'beach'];
   let idCounter = 1;
 
@@ -132,9 +137,11 @@ export function createSlimeWorldSystem(contactShadowTex: THREE.CanvasTexture): S
     const count = 7;
     for (let i = 0; i < count; i++) {
       const ang = (i / count) * Math.PI * 2 + 0.45;
-      const radius = 14 + (i % 3) * 8;
+      // Keep Meadow slimes gracefully outside the Village buildings plaza (radius >= 21)!
+      const baseRadius = regId === 'meadow' ? 22 : 14;
+      const radius = baseRadius + (i % 3) * 8;
       const hx = reg.centerX + Math.cos(ang) * radius;
-      const hz = reg.centerZ + Math.sin(ang) * radius + 6;
+      const hz = reg.centerZ + Math.sin(ang) * radius + (regId === 'meadow' ? 2 : 6);
       const hy = baseTerrainHeightAt(hx, hz);
 
       const mat = new THREE.MeshBasicMaterial({
@@ -153,8 +160,10 @@ export function createSlimeWorldSystem(contactShadowTex: THREE.CanvasTexture): S
       shadow.renderOrder = 1;
       root.add(shadow);
 
-      slimes.push({
+      const slimeId = `${regId}_${i}`;
+      const entity: SlimeEntity = {
         id: idCounter++,
+        slimeId,
         region: regId,
         homeX: hx,
         homeZ: hz,
@@ -169,11 +178,14 @@ export function createSlimeWorldSystem(contactShadowTex: THREE.CanvasTexture): S
         hp: 3,
         maxHp: 3,
         hitFlash: 0,
-        respawnTimer: 0,
+        hitSeq: 0,
+        respawnAtMs: 0,
         mesh,
         shadow,
         mat,
-      });
+      };
+      slimes.push(entity);
+      slimeById.set(slimeId, entity);
     }
   }
 
@@ -183,18 +195,22 @@ export function createSlimeWorldSystem(contactShadowTex: THREE.CanvasTexture): S
     root,
     update: (dt, elapsed, camera) => {
       camera.getWorldPosition(camPos);
+      const nowMs = Date.now();
 
       for (const s of slimes) {
-        if (s.respawnTimer > 0) {
-          s.respawnTimer = Math.max(0, s.respawnTimer - dt);
-          if (s.respawnTimer === 0) {
+        if (s.respawnAtMs > 0) {
+          if (nowMs >= s.respawnAtMs) {
+            s.respawnAtMs = 0;
             s.hp = s.maxHp;
             s.x = s.homeX;
             s.z = s.homeZ;
             s.mesh.visible = true;
             s.shadow.visible = true;
+          } else {
+            s.mesh.visible = false;
+            s.shadow.visible = false;
+            continue;
           }
-          continue;
         }
 
         const row = BIOME_ROW_MAP[s.region];
@@ -235,10 +251,9 @@ export function createSlimeWorldSystem(contactShadowTex: THREE.CanvasTexture): S
           : 0;
         s.y = groundY + hopHeight;
 
-        // Pick exact 4-frame animation from slimes_elemental_tileset!
         let col = 0;
         if (s.hitFlash > 0) {
-          col = 3; // splash impact frame
+          col = 3;
           s.hitFlash = Math.max(0, s.hitFlash - dt);
         } else if (s.isHopping) {
           col = s.hopPhase < 0.18 ? 1 : s.hopPhase < 0.8 ? 2 : 3;
@@ -259,24 +274,39 @@ export function createSlimeWorldSystem(contactShadowTex: THREE.CanvasTexture): S
       }
     },
 
-    applyPlayerAttack: (playerX, playerZ, facingAngle, damage, reach) => {
-      const result: SlimeCombatResult = { hits: 0, defeated: 0, hitPositions: [] };
+    applyPlayerAttack: (
+      playerX,
+      playerZ,
+      facingAngle,
+      damage,
+      reach,
+      attackerUid,
+      attackerName,
+    ) => {
+      const result: SlimeCombatResult = {
+        hits: 0,
+        defeated: 0,
+        defeatedRegions: [],
+        hitPositions: [],
+        changedSlimes: [],
+      };
       const fwdX = Math.sin(facingAngle);
       const fwdZ = Math.cos(facingAngle);
+      const nowMs = Date.now();
 
       for (const s of slimes) {
-        if (s.respawnTimer > 0) continue;
+        if (s.respawnAtMs > nowMs) continue;
         const dx = s.x - playerX;
         const dz = s.z - playerZ;
         const dist = Math.hypot(dx, dz);
         if (dist > reach) continue;
 
-        // Generous forward arc (or point-blank hit)
         const dot = dist > 0.1 ? (dx * fwdX + dz * fwdZ) / dist : 1;
         if (dot < -0.15 && dist > 1.3) continue;
 
-        s.hp -= damage;
+        s.hp = Math.max(0, s.hp - damage);
         s.hitFlash = 0.28;
+        s.hitSeq++;
         s.isHopping = true;
         s.hopPhase = 0.15;
         const push = dist > 0.01 ? 5.5 / dist : 5.5;
@@ -293,12 +323,55 @@ export function createSlimeWorldSystem(contactShadowTex: THREE.CanvasTexture): S
 
         if (s.hp <= 0) {
           result.defeated++;
-          s.respawnTimer = 14;
+          result.defeatedRegions.push(s.region);
+          s.respawnAtMs = nowMs + 14_000;
           s.mesh.visible = false;
           s.shadow.visible = false;
         }
+
+        result.changedSlimes.push({
+          slimeId: s.slimeId,
+          region: s.region,
+          hp: s.hp,
+          maxHp: s.maxHp,
+          respawnAtMs: s.respawnAtMs,
+          lastHitByUid: attackerUid,
+          lastHitByName: attackerName,
+          hitSeq: s.hitSeq,
+          x: s.x,
+          z: s.z,
+        });
       }
       return result;
+    },
+
+    applyRemoteSlimeStates: (states, myUid, onRemoteImpact) => {
+      const nowMs = Date.now();
+      for (const remote of states) {
+        const s = slimeById.get(remote.slimeId);
+        if (!s) continue;
+        if (remote.hitSeq <= s.hitSeq && remote.lastHitByUid === myUid) continue;
+
+        const isNewRemoteHit = remote.hitSeq > s.hitSeq && remote.lastHitByUid !== myUid;
+        s.hitSeq = Math.max(s.hitSeq, remote.hitSeq);
+        s.hp = remote.hp;
+        s.respawnAtMs = remote.respawnAtMs > nowMs ? remote.respawnAtMs : 0;
+
+        if (s.respawnAtMs > nowMs) {
+          s.mesh.visible = false;
+          s.shadow.visible = false;
+        } else {
+          s.mesh.visible = true;
+          s.shadow.visible = true;
+        }
+
+        if (isNewRemoteHit) {
+          s.hitFlash = 0.32;
+          s.isHopping = true;
+          s.hopPhase = 0.15;
+          onRemoteImpact?.(s.x, s.y + 0.65, s.z, SLIME_COLORS[s.region]);
+        }
+      }
     },
 
     dispose: () => {

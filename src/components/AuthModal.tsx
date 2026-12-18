@@ -101,10 +101,10 @@ export function AuthModal({ onBack, onContinueOffline }: AuthModalProps) {
         </div>
 
         <h2 className="text-xl font-extrabold text-white tracking-tight">
-          Entrar em Silicon Age
+          Entrar no Mundo Online
         </h2>
         <p className="mt-1 text-xs text-stone-300">
-          Salve seus personagens na nuvem e explore o mesmo mundo com outros jogadores.
+          Entre com Google ou Email para jogar no mesmo mundo ao vivo com outros jogadores, derrotar slimes em equipe e impactar o continente.
         </p>
 
         {/* Primary Google Sign-In */}

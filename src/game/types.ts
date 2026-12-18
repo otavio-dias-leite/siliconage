@@ -25,25 +25,53 @@ export type RegionId = 'meadow' | 'magma' | 'mountains' | 'beach';
 
 export type TransportType = 'train' | 'armored_train' | 'zeppelin' | 'ship';
 
+export type InteriorId =
+  | 'tavern'
+  | 'blacksmith'
+  | 'alchemist'
+  | 'house'
+  | 'train_meadow'
+  | 'train_magma'
+  | 'zeppelin_mountains'
+  | 'ship_beach';
+
+export type LocationId = 'overworld' | InteriorId;
+
 export type ArmorId = 'none' | 'gothic_plate';
 
-export type WeaponId = 'none' | 'gothic_sword' | 'silicon_blade';
+export type HeldItemId =
+  | 'none'
+  | 'gothic_sword'
+  | 'silicon_blade'
+  | 'forge_hammer'
+  | 'silicon_staff'
+  | 'mead_mug'
+  | 'health_potion';
+
+/** Cloud-schema compatible weapon subset for legacy character saves */
+export type WeaponId = HeldItemId;
 
 export type HairTone = 'obsidian' | 'ash' | 'crimson' | 'ivory';
 
 export type EyeTone = 'crimson' | 'cyan' | 'amber' | 'emerald';
 
+export type BeaconColorId = 'cyan' | 'crimson' | 'amber' | 'emerald';
+
 export interface CharacterAppearance {
   hairTone: HairTone;
   eyeTone: EyeTone;
   armorId: ArmorId;
-  weaponId: WeaponId;
+  weaponId: HeldItemId;
 }
 
-export interface CharacterSlotData extends CharacterAppearance {
+export interface CharacterSlotData {
   slotIndex: number;
   ownerId: string;
   name: string;
+  hairTone: HairTone;
+  eyeTone: EyeTone;
+  armorId: ArmorId;
+  weaponId: HeldItemId;
   region: RegionId;
   level: number;
   xp: number;
@@ -57,6 +85,7 @@ export interface RemotePlayerPresence extends CharacterAppearance {
   uid: string;
   characterName: string;
   region: RegionId;
+  location: LocationId;
   x: number;
   y: number;
   z: number;
@@ -64,6 +93,45 @@ export interface RemotePlayerPresence extends CharacterAppearance {
   animState: ChibiAnimState;
   active: boolean;
   updatedAtMs: number;
+}
+
+export interface WorldSlimeSyncState {
+  slimeId: string;
+  region: RegionId;
+  hp: number;
+  maxHp: number;
+  respawnAtMs: number;
+  lastHitByUid: string;
+  lastHitByName: string;
+  hitSeq: number;
+  x: number;
+  z: number;
+}
+
+export interface WorldGlobalState {
+  beaconColor: BeaconColorId;
+  totalSlimesSlain: number;
+  tavernCheersCount: number;
+  lastHeroUid: string;
+  lastHeroName: string;
+  lastActionText: string;
+  updatedAtMs: number;
+}
+
+export type WorldEventKind = 'slime_kill' | 'tavern_round' | 'beacon_pulse' | 'player_join';
+
+export interface WorldActionEvent {
+  id: string;
+  actorUid: string;
+  actorName: string;
+  kind: WorldEventKind;
+  region: RegionId;
+  location: LocationId;
+  x: number;
+  z: number;
+  message: string;
+  accentHex: string;
+  createdAtMs: number;
 }
 
 export interface MovementInput {
@@ -115,15 +183,52 @@ export interface PhysicsStepEvents {
   wrapDz: number;
 }
 
+export type NpcRole = 'barkeep' | 'blacksmith' | 'alchemist' | 'conductor';
+
+export interface NpcDefinition {
+  id: string;
+  name: string;
+  title: string;
+  role: NpcRole;
+  location: LocationId;
+  x: number;
+  z: number;
+  heldItem: HeldItemId;
+  greeting: string;
+  loreLine: string;
+}
+
+export interface ActivePrompt {
+  kind: 'portal' | 'npc' | 'beacon';
+  id: string;
+  label: string;
+  sublabel: string;
+}
+
+export interface QuestState {
+  id: string;
+  title: string;
+  targetCount: number;
+  progress: number;
+  accepted: boolean;
+  completed: boolean;
+  rewardGold: number;
+  rewardXp: number;
+}
+
 export interface HudState {
   phase: GamePhase;
   characterName: string;
   level: number;
   xp: number;
   xpToNext: number;
+  hp: number;
+  maxHp: number;
+  gold: number;
   slimesDefeated: number;
   region: RegionId;
-  regionName: string;
+  location: LocationId;
+  locationLabel: string;
   inVehicle: boolean;
   vehicleLabel: string;
   inInfiniteSea: boolean;
@@ -132,13 +237,28 @@ export interface HudState {
   direction: SpriteDirection;
   cameraMode: CameraMode;
   armorId: ArmorId;
-  weaponId: WeaponId;
+  weaponId: HeldItemId;
+  ownedItems: HeldItemId[];
+  ownedArmor: boolean;
   attackProgress: number;
   isMoving: boolean;
   muted: boolean;
   dashReadyPct: number;
   onlinePlayersCount: number;
+  onlineRoster: Array<{
+    uid: string;
+    name: string;
+    locationLabel: string;
+    isSelf: boolean;
+  }>;
   isOnlineMode: boolean;
   playerX: number;
   playerZ: number;
+  nearbyPrompt: ActivePrompt | null;
+  activeNpcId: string | null;
+  quest: QuestState;
+  worldGlobal: WorldGlobalState;
+  worldFeed: WorldActionEvent[];
+  transitionFade: number;
+  toastText: string | null;
 }

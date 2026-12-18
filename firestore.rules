@@ -27,6 +27,36 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isValidHeldItem(val) {
+      return val is string && val.size() <= 24 && val in [
+        'none',
+        'gothic_sword',
+        'silicon_blade',
+        'forge_hammer',
+        'silicon_staff',
+        'mead_mug',
+        'health_potion'
+      ];
+    }
+
+    function isValidLocation(val) {
+      return val is string && val.size() <= 28 && val in [
+        'overworld',
+        'tavern',
+        'blacksmith',
+        'alchemist',
+        'house',
+        'train_meadow',
+        'train_magma',
+        'zeppelin_mountains',
+        'ship_beach'
+      ];
+    }
+
+    function isValidRegion(val) {
+      return val is string && val.size() <= 24 && val in ['meadow', 'magma', 'mountains', 'beach'];
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
         && data.keys().hasOnly(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
@@ -69,16 +99,14 @@ service cloud.firestore {
         && data.hairTone in ['obsidian', 'ash', 'crimson', 'ivory']
         && data.eyeTone is string && data.eyeTone.size() <= 16
         && data.eyeTone in ['crimson', 'cyan', 'amber', 'emerald']
-        && data.region is string && data.region.size() <= 24
-        && data.region in ['meadow', 'magma', 'mountains', 'beach']
+        && isValidRegion(data.region)
         && data.armorId is string && data.armorId.size() <= 24
         && data.armorId in ['none', 'gothic_plate']
-        && data.weaponId is string && data.weaponId.size() <= 24
-        && data.weaponId in ['none', 'gothic_sword', 'silicon_blade']
+        && isValidHeldItem(data.weaponId)
         && data.level is number && data.level >= 1 && data.level <= 99
         && data.xp is number && data.xp >= 0 && data.xp <= 9999999
         && data.slimesDefeated is number && data.slimesDefeated >= 0 && data.slimesDefeated <= 999999
-        && data.posX is number && data.posX >= -600 && data.posX <= 600
+        && data.posX is number && data.posX >= -600 && data.posX <= 2600
         && data.posY is number && data.posY >= -100 && data.posY <= 300
         && data.posZ is number && data.posZ >= -600 && data.posZ <= 600
         && data.createdAt is timestamp
@@ -87,12 +115,12 @@ service cloud.firestore {
 
     function isValidWorldPresence(data, userId) {
       return data.keys().hasAll([
-          'uid', 'characterName', 'region', 'x', 'y', 'z',
+          'uid', 'characterName', 'region', 'location', 'x', 'y', 'z',
           'facingAngle', 'animState', 'armorId', 'weaponId',
           'hairTone', 'eyeTone', 'active', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'characterName', 'region', 'x', 'y', 'z',
+          'uid', 'characterName', 'region', 'location', 'x', 'y', 'z',
           'facingAngle', 'animState', 'armorId', 'weaponId',
           'hairTone', 'eyeTone', 'active', 'updatedAt'
         ])
@@ -103,9 +131,9 @@ service cloud.firestore {
         && data.uid == request.auth.uid
         && data.uid == userId
         && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 24
-        && data.region is string && data.region.size() <= 24
-        && data.region in ['meadow', 'magma', 'mountains', 'beach']
-        && data.x is number && data.x >= -600 && data.x <= 600
+        && isValidRegion(data.region)
+        && isValidLocation(data.location)
+        && data.x is number && data.x >= -600 && data.x <= 2600
         && data.y is number && data.y >= -100 && data.y <= 300
         && data.z is number && data.z >= -600 && data.z <= 600
         && data.facingAngle is number && data.facingAngle >= -10 && data.facingAngle <= 10
@@ -113,14 +141,82 @@ service cloud.firestore {
         && data.animState in ['idle', 'walk', 'run', 'jump', 'fall', 'land', 'dash', 'attack']
         && data.armorId is string && data.armorId.size() <= 24
         && data.armorId in ['none', 'gothic_plate']
-        && data.weaponId is string && data.weaponId.size() <= 24
-        && data.weaponId in ['none', 'gothic_sword', 'silicon_blade']
+        && isValidHeldItem(data.weaponId)
         && data.hairTone is string && data.hairTone.size() <= 16
         && data.hairTone in ['obsidian', 'ash', 'crimson', 'ivory']
         && data.eyeTone is string && data.eyeTone.size() <= 16
         && data.eyeTone in ['crimson', 'cyan', 'amber', 'emerald']
         && data.active is bool
         && data.updatedAt is timestamp;
+    }
+
+    function isValidWorldSlime(data, slimeId) {
+      return data.keys().hasAll([
+          'slimeId', 'region', 'hp', 'maxHp', 'respawnAtMs',
+          'lastHitByUid', 'lastHitByName', 'hitSeq', 'x', 'z', 'active', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'slimeId', 'region', 'hp', 'maxHp', 'respawnAtMs',
+          'lastHitByUid', 'lastHitByName', 'hitSeq', 'x', 'z', 'active', 'updatedAt'
+        ])
+        && data.slimeId is string && data.slimeId.size() >= 1 && data.slimeId.size() <= 32
+        && data.slimeId == slimeId
+        && isValidRegion(data.region)
+        && data.hp is number && data.hp >= 0 && data.hp <= 20
+        && data.maxHp is number && data.maxHp >= 1 && data.maxHp <= 20
+        && data.respawnAtMs is number && data.respawnAtMs >= 0 && data.respawnAtMs <= 9999999999999
+        && data.lastHitByUid is string && data.lastHitByUid.size() >= 1 && data.lastHitByUid.size() <= 128
+        && data.lastHitByUid == request.auth.uid
+        && data.lastHitByName is string && data.lastHitByName.size() >= 1 && data.lastHitByName.size() <= 24
+        && data.hitSeq is number && data.hitSeq >= 0 && data.hitSeq <= 99999999
+        && data.x is number && data.x >= -600 && data.x <= 600
+        && data.z is number && data.z >= -600 && data.z <= 600
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorldGlobalState(data) {
+      return data.keys().hasAll([
+          'beaconColor', 'totalSlimesSlain', 'tavernCheersCount',
+          'lastHeroUid', 'lastHeroName', 'lastActionText', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'beaconColor', 'totalSlimesSlain', 'tavernCheersCount',
+          'lastHeroUid', 'lastHeroName', 'lastActionText', 'updatedAt'
+        ])
+        && data.beaconColor is string && data.beaconColor.size() <= 16
+        && data.beaconColor in ['cyan', 'crimson', 'amber', 'emerald']
+        && data.totalSlimesSlain is number && data.totalSlimesSlain >= 0 && data.totalSlimesSlain <= 99999999
+        && data.tavernCheersCount is number && data.tavernCheersCount >= 0 && data.tavernCheersCount <= 99999999
+        && data.lastHeroUid is string && data.lastHeroUid.size() >= 1 && data.lastHeroUid.size() <= 128
+        && data.lastHeroUid == request.auth.uid
+        && data.lastHeroName is string && data.lastHeroName.size() >= 1 && data.lastHeroName.size() <= 24
+        && data.lastActionText is string && data.lastActionText.size() >= 1 && data.lastActionText.size() <= 96
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorldEvent(data) {
+      return data.keys().hasAll([
+          'actorUid', 'actorName', 'kind', 'region', 'location',
+          'x', 'z', 'message', 'accentHex', 'active', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'actorUid', 'actorName', 'kind', 'region', 'location',
+          'x', 'z', 'message', 'accentHex', 'active', 'createdAt'
+        ])
+        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
+        && data.actorUid == request.auth.uid
+        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 24
+        && data.kind is string && data.kind.size() <= 24
+        && data.kind in ['slime_kill', 'tavern_round', 'beacon_pulse', 'player_join']
+        && isValidRegion(data.region)
+        && isValidLocation(data.location)
+        && data.x is number && data.x >= -600 && data.x <= 2600
+        && data.z is number && data.z >= -600 && data.z <= 600
+        && data.message is string && data.message.size() >= 1 && data.message.size() <= 100
+        && data.accentHex is string && data.accentHex.size() >= 4 && data.accentHex.size() <= 12
+        && data.active == true
+        && data.createdAt is timestamp;
     }
 
     function isValidStringList(list, maxLen) {
@@ -295,7 +391,7 @@ service cloud.firestore {
       }
     }
 
-    // Shared Online Multiplayer World Presence (Zero PII — live player avatars in same world)
+    // Shared Online Multiplayer World Presence (Zero PII — live player avatars in same world & interiors)
     match /world_presence/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn() && resource.data.active == true;
@@ -313,12 +409,72 @@ service cloud.firestore {
         && incoming().uid == existing().uid
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
-          'characterName', 'region', 'x', 'y', 'z', 'facingAngle',
+          'characterName', 'region', 'location', 'x', 'y', 'z', 'facingAngle',
           'animState', 'armorId', 'weaponId', 'hairTone', 'eyeTone',
           'active', 'updatedAt'
         ]);
 
       allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
+    }
+
+    // Shared Live Elemental Slimes — combat by ANY player updates slime HP & respawn for ALL players!
+    match /world_slimes/{slimeId} {
+      allow get: if isSignedIn() && isValidId(slimeId);
+      allow list: if isSignedIn() && resource.data.active == true;
+
+      allow create: if isSignedIn()
+        && isValidId(slimeId)
+        && isValidWorldSlime(incoming(), slimeId)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(slimeId)
+        && isValidWorldSlime(incoming(), slimeId)
+        && incoming().slimeId == existing().slimeId
+        && incoming().region == existing().region
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'hp', 'maxHp', 'respawnAtMs', 'lastHitByUid', 'lastHitByName',
+          'hitSeq', 'x', 'z', 'active', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // Shared Global World State — Silicon Beacon, Tavern Cheers, Collective Slimes Slain
+    match /world_state/{stateId} {
+      allow get: if isSignedIn() && stateId == 'global';
+      allow list: if false;
+
+      allow create: if isSignedIn()
+        && stateId == 'global'
+        && isValidWorldGlobalState(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && stateId == 'global'
+        && isValidWorldGlobalState(incoming())
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'beaconColor', 'totalSlimesSlain', 'tavernCheersCount',
+          'lastHeroUid', 'lastHeroName', 'lastActionText', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+    }
+
+    // Shared Live World Action Events — real-time world impact feed visible to all online players
+    match /world_events/{eventId} {
+      allow get: if isSignedIn() && isValidId(eventId);
+      allow list: if isSignedIn() && resource.data.active == true;
+
+      allow create: if isSignedIn()
+        && isValidId(eventId)
+        && isValidWorldEvent(incoming())
+        && incoming().createdAt == request.time;
+
+      allow update: if false;
+      allow delete: if false;
     }
   }
 }

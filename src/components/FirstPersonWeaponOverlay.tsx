@@ -1,21 +1,22 @@
 import { useEffect, useRef } from 'react';
+import { HELD_ITEMS } from '../game/ItemCatalog';
 import {
   getCachedLayeredAtlas,
   loadSharedLayeredAtlas,
 } from '../game/LayeredChibiActor';
-import type { WeaponId } from '../game/types';
+import type { HeldItemId } from '../game/types';
 
 interface FirstPersonWeaponOverlayProps {
   visible: boolean;
-  weaponId: WeaponId;
+  weaponId: HeldItemId;
   isMoving: boolean;
   attackProgress: number;
 }
 
 /**
- * Renders the REAL runtime-sliced First-Person held right-hand weapon viewmodel
- * (`weapons_fps_tileset`) when the player zooms into 1ª Pessoa!
- * Smoothly sways with breathing/walking and cleaves diagonally across the viewport on attack.
+ * Renders ALL 6 runtime-sliced First-Person held right-hand items (`Espada Gótica`,
+ * `Lâmina Silícica`, `Martelo de Forja`, `Cajado de Silício`, `Caneca de Hidromel`,
+ * `Poção de Vida`) when the player zooms into 1ª Pessoa!
  */
 export function FirstPersonWeaponOverlay({
   visible,
@@ -47,8 +48,10 @@ export function FirstPersonWeaponOverlay({
 
           const { weaponId: wId, isMoving: moving, attackProgress: atk } = stateRef.current;
           if (wId !== 'none') {
-            const img = atlas.weapons1P[wId];
+            const img = atlas.items1P[wId];
             if (img) {
+              const spec = HELD_ITEMS[wId];
+              const isConsumable = spec.category === 'consumable';
               const t = now * 0.001;
               const swayX = Math.sin(t * (moving ? 8.2 : 2.1)) * (moving ? 18 : 5);
               const swayY = Math.abs(Math.cos(t * (moving ? 8.2 : 2.1))) * (moving ? 14 : 4);
@@ -57,7 +60,13 @@ export function FirstPersonWeaponOverlay({
               let swingY = 0;
               let swingRot = 0;
               if (atk >= 0) {
-                if (atk < 0.22) {
+                if (isConsumable) {
+                  // Drinking / raising toast motion toward center!
+                  const raise = Math.sin(atk * Math.PI);
+                  swingX = -120 * raise;
+                  swingY = -95 * raise;
+                  swingRot = -0.58 * raise;
+                } else if (atk < 0.22) {
                   const u = atk / 0.22;
                   swingX = 36 * u;
                   swingY = -28 * u;
@@ -80,8 +89,8 @@ export function FirstPersonWeaponOverlay({
               ctx.imageSmoothingQuality = 'high';
               ctx.translate(W * 0.72 + swayX + swingX, H * 0.96 + swayY + swingY);
               ctx.rotate(swingRot);
-              const drawSize = 440;
-              ctx.drawImage(img, -drawSize * 0.52, -drawSize * 0.92, drawSize, drawSize);
+              const drawSize = isConsumable ? 310 : 440;
+              ctx.drawImage(img, -drawSize * 0.52, -drawSize * 0.9, drawSize, drawSize);
               ctx.restore();
             }
           }
@@ -104,10 +113,7 @@ export function FirstPersonWeaponOverlay({
       className="fixed inset-0 z-10 pointer-events-none select-none overflow-hidden"
       data-testid="first-person-overlay"
     >
-      {/* Subtle precision center crosshair in 1st-person */}
       <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-white/90 border border-stone-950 shadow" />
-
-      {/* Right-hand held weapon viewmodel canvas */}
       <canvas
         ref={canvasRef}
         width={680}
