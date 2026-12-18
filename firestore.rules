@@ -396,6 +396,19 @@ service cloud.firestore {
     }
 
     // Shared Online Multiplayer World Presence (Zero PII — live player avatars in same world & interiors)
+    // Shared persona catalog: authenticated players (including anonymous guests) can read presets.
+    // Only the verified project administrator can create, edit, or remove persona definitions.
+    match /personas/{personaId} {
+      function isPersonaAdmin() {
+        return request.auth != null
+          && request.auth.token.email_verified == true
+          && request.auth.token.email == 'o.otavio.dias.leite@gmail.com';
+      }
+      allow get, list: if isSignedIn();
+      allow create, update: if isPersonaAdmin();
+      allow delete: if isPersonaAdmin();
+    }
+
     // Administrative world editor. The verified Firebase token, not client UI state, authorizes writes.
     match /world_config/{configId} {
       function isWorldAdmin() {
@@ -811,7 +824,7 @@ service cloud.firestore {
           && request.auth.token.email_verified == true
           && request.auth.token.email == 'o.otavio.dias.leite@gmail.com';
       }
-      allow get: if isWorldAdmin() && configId == 'live';
+      allow get: if isSignedIn() && configId == 'live';
       allow list: if false;
       allow create, update: if isWorldAdmin()
         && configId == 'live'
