@@ -23,6 +23,10 @@ import {
   type HudSnapshot,
 } from '../game/types';
 import { ALL_ABILITIES_LIST, computePlayerStats, ITEMS_CATALOG } from '../game/RpgRules';
+import {
+  activeFirebaseProjectId,
+  activeFirestoreDatabaseId,
+} from '../game/FirebaseService';
 import { AbilityIconSvg, ItemIconSvg } from './GothicIcons';
 
 /* =========================================================================
@@ -560,6 +564,8 @@ export function DownloadsModal({ onClose }: { onClose: () => void }) {
     window.setTimeout(() => setCopied(null), 2000);
   };
 
+  const vercelCmd = 'npx vercel --prod';
+  const firebaseCmd = 'npx firebase deploy --only firestore:rules';
   const androidCmd =
     'npm install && npm run build && npx cap init "Silicon Age" com.siliconage.rpg --web-dir=dist && npx cap add android && npx cap sync android && npx cap open android';
   const pcCmd =
@@ -569,12 +575,12 @@ export function DownloadsModal({ onClose }: { onClose: () => void }) {
     <div
       className="fixed inset-0 z-50 bg-[#05030a]/85 flex items-center justify-center p-4 pointer-events-auto"
       role="dialog"
-      aria-label="Plataformas e Downloads — Web, Android APK e PC"
+      aria-label="Deploy Vercel, Firebase, Android APK e PC"
     >
       <div className="gothic-frame w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-5 py-3.5 border-b border-[#3a2d4c]">
           <h2 className="font-gothic text-lg font-bold text-[#f3ecfc]">
-            Jogar &amp; Empacotar — Web, Android APK e PC
+            Vercel, Firebase &amp; Plataformas — Web, APK e PC
           </h2>
           <button
             type="button"
@@ -587,14 +593,48 @@ export function DownloadsModal({ onClose }: { onClose: () => void }) {
         </div>
 
         <div className="p-5 overflow-y-auto gothic-scroll space-y-4 text-sm">
-          {/* Web */}
-          <div className="p-4 bg-[#140f21] border border-[#22d3ee]/60">
-            <div className="flex items-center gap-2 font-gothic font-bold text-[#67e8f9]">
-              <Globe className="w-4 h-4" />
-              <span>1. Navegador Web &amp; Vercel (Ativo Agora)</span>
+          {/* Vercel + Firebase */}
+          <div className="p-4 bg-[#140f21] border border-[#22d3ee]/60 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 font-gothic font-bold text-[#67e8f9]">
+                <Globe className="w-4 h-4" />
+                <span>1. Vercel + Firebase Cloud (Integrado)</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => copySnippet('vercel', vercelCmd)}
+                className="px-2.5 py-1 text-xs border border-[#22d3ee]/60 hover:border-[#22d3ee] text-[#e2d8f0] cursor-pointer"
+              >
+                {copied === 'vercel' ? 'Copiado!' : 'Copiar Vercel CLI'}
+              </button>
             </div>
-            <p className="text-xs text-[#d2c6e6] mt-1.5 leading-relaxed">
-              O jogo completo já roda em WebGL 3D diretamente neste site com salvamento offline em IndexedDB e sincronização em nuvem via Conta Google (Firebase). Pronto para deploy na Vercel via <code className="font-tabular text-[#67e8f9]">npm run build</code>.
+            <p className="text-xs text-[#d2c6e6] leading-relaxed">
+              Configurado com <code className="font-tabular text-[#67e8f9]">vercel.json</code> (rewrites SPA, cache de assets e header COOP para login Google), <code className="font-tabular text-[#67e8f9]">firebase.json</code> e suporte a variáveis <code className="font-tabular text-[#67e8f9]">VITE_FIREBASE_*</code> na Vercel.
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-[11px] bg-[#09060e] border border-[#2d223d] p-2.5">
+              <div>
+                <span className="text-[#9b8eb3]">Projeto Firebase:</span>
+                <p className="font-tabular text-[#67e8f9] truncate">{activeFirebaseProjectId}</p>
+              </div>
+              <div>
+                <span className="text-[#9b8eb3]">Banco Firestore:</span>
+                <p className="font-tabular text-[#c084fc] truncate">{activeFirestoreDatabaseId}</p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <pre className="flex-1 p-2 bg-[#09060e] border border-[#2d223d] font-tabular text-[11px] text-[#67e8f9] overflow-x-auto">
+                {vercelCmd}
+              </pre>
+              <button
+                type="button"
+                onClick={() => copySnippet('firebase', firebaseCmd)}
+                className="px-2.5 py-2 text-[11px] border border-[#5a4575] hover:border-[#c084fc] text-[#e2d8f0] whitespace-nowrap cursor-pointer"
+              >
+                {copied === 'firebase' ? 'Copiado!' : 'Copiar Firebase CLI'}
+              </button>
+            </div>
+            <p className="text-[11px] text-[#a99bc2] leading-snug">
+              Após publicar na Vercel, adicione seu domínio <code className="font-tabular text-[#e2d8f0]">*.vercel.app</code> em <strong className="text-white">Firebase Console → Authentication → Settings → Authorized Domains</strong> para liberar o login Google.
             </p>
           </div>
 
