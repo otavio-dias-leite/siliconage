@@ -309,6 +309,7 @@ export async function deleteCharacterSlot(uid: string, slotIndex: number): Promi
  */
 let cachedWorldSessionId: string | null = null;
 let legacyPresenceMode = false;
+let legacyPresenceSlotIndex: number | null = null;
 function getWorldSessionId(): string {
   if (cachedWorldSessionId) return cachedWorldSessionId;
   try {
@@ -402,6 +403,7 @@ export async function publishWorldPresence(
           updatedAt: serverTimestamp(),
         });
         legacyPresenceMode = true;
+        legacyPresenceSlotIndex = slotIndex;
         console.warn('Using legacy single-character world presence until Firestore rules are deployed.');
         return;
       } catch (legacyError) {
@@ -417,7 +419,10 @@ export async function clearWorldPresence(uid: string, slotIndex: number): Promis
   const path = `world_presence/${playerId}`;
   try {
     if (legacyPresenceMode) {
-      await deleteDoc(doc(db, 'world_presence', uid));
+      if (legacyPresenceSlotIndex === slotIndex) {
+        await deleteDoc(doc(db, 'world_presence', uid));
+        legacyPresenceSlotIndex = null;
+      }
       return;
     }
     const ref = doc(db, 'world_presence', playerId);
