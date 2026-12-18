@@ -84,7 +84,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
 
   const changeArea = (next: Area) => {
     setArea(next);
-    setRaw(JSON.stringify(config[next], null, 2));
+    setRaw(JSON.stringify(next === 'sprites' ? config.assets : config[next], null, 2));
     setMessage('');
   };
   const patchSelected = (patch: Partial<WorldSpriteAsset>) => {
