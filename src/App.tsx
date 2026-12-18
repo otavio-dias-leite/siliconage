@@ -32,6 +32,7 @@ import {
   subscribeWorldSlimes,
 } from './game/FirebaseMultiplayer';
 import { subscribeWorldConfig } from './game/AdminWorldConfig';
+import { subscribeFirebasePersonas, type FirebasePersonaPreset } from './game/FirebasePersonas';
 import { REGIONS } from './game/WorldRegions';
 import type {
   ArmorId,
@@ -142,6 +143,7 @@ export default function App() {
   const [slots, setSlots] = useState<Array<CharacterSlotData | null>>([null, null, null, null]);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [activeSlot, setActiveSlot] = useState<CharacterSlotData | null>(null);
+  const [firebasePersonas, setFirebasePersonas] = useState<FirebasePersonaPreset[]>([]);
 
   const userRef = useRef<User | null>(null);
   const guestRef = useRef(false);
@@ -308,6 +310,15 @@ export default function App() {
     return () => unsub();
   }, [setPhase]);
 
+  // Persona templates are read live from the existing Firestore collection and rendered with the game's layered character atlas.
+  useEffect(() => {
+    if (!user) {
+      setFirebasePersonas([]);
+      return;
+    }
+    return subscribeFirebasePersonas(setFirebasePersonas);
+  }, [user]);
+
   // Shared admin-authored assets are streamed to every signed-in player.
   useEffect(() => {
     if (!user) {
@@ -428,6 +439,8 @@ export default function App() {
     name: string,
     hairTone: HairTone,
     eyeTone: EyeTone,
+    armorId: ArmorId = 'none',
+    weaponId: HeldItemId = 'gothic_sword',
   ) => {
     const newSlot: CharacterSlotData = {
       slotIndex,
@@ -436,8 +449,8 @@ export default function App() {
       hairTone,
       eyeTone,
       region: 'meadow',
-      armorId: 'none',
-      weaponId: 'gothic_sword',
+      armorId,
+      weaponId,
       level: 1,
       xp: 0,
       slimesDefeated: 0,
@@ -605,6 +618,7 @@ export default function App() {
       {phase === 'characters' && (
         <CharacterSelectScreen
           slots={slots}
+          personas={firebasePersonas}
           loading={slotsLoading}
           accountLabel={accountLabel || 'Visitante'}
           isOnline={Boolean(user && !guestMode)}
