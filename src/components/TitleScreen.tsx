@@ -1,10 +1,12 @@
-import { LogOut, Play, Settings } from 'lucide-react';
+import { LogOut, Play, Settings, Shield } from 'lucide-react';
 
 interface TitleScreenProps {
   onPlay: () => void;
   onOpenOptions: () => void;
   onExit: () => void;
   accountLabel: string | null;
+  isAdmin?: boolean;
+  onOpenAdmin?: () => void;
 }
 
 export function TitleScreen({
@@ -12,6 +14,8 @@ export function TitleScreen({
   onOpenOptions,
   onExit,
   accountLabel,
+  isAdmin = false,
+  onOpenAdmin,
 }: TitleScreenProps) {
   return (
     <div
@@ -53,6 +57,7 @@ export function TitleScreen({
             Jogar
           </button>
 
+          {isAdmin && <button type="button" onClick={onOpenAdmin} className="ink-button cursor-pointer flex items-center justify-center gap-2.5 px-6 py-3 rounded text-sm font-bold tracking-wider uppercase text-red-200 border border-red-700/60"><Shield className="w-4 h-4" /> Admin / World Editor</button>}
           <button
             type="button"
             onClick={onOpenOptions}
