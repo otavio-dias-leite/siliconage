@@ -11,7 +11,7 @@
 - **Super-DJ Adaptativo**: Alterna com crossfade entre faixas de exploração exterior, combate/chefe, síntese gótica synthwave no interior do castelo e interlúdios generativos calmos quando faixas terminam.
 - **Salvamento Duplo + Login Google**: Salvamento local offline em **IndexedDB** e sincronização em nuvem com **Firebase Auth (Google) + Firestore**.
 
-## Instalação e Execução Local (Web / Vercel)
+## Jogar no navegador\n\nO GitHub Actions compila e publica automaticamente o jogo no GitHub Pages a cada atualização da branch `main`. Depois que a primeira execução terminar, acesse: **https://otavio-dias-leite.github.io/siliconage/**.\n\nExecução local:
 ```bash
 npm install
 npm run dev
