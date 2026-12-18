@@ -20,7 +20,7 @@ import {
   where,
 } from 'firebase/firestore';
 import fallbackConfig from '../../firebase-applet-config.json';
-import type { SaveGameData } from './types';
+import type { CharacterHeritage, SaveGameData } from './types';
 
 const env = import.meta.env;
 const firebaseConfig = {
@@ -147,6 +147,18 @@ export async function saveToCloud(slotId: string, data: SaveGameData): Promise<v
     const basePayload = {
       ownerId: user.uid,
       slotName: clampString(data.slotName, 64, 'Castelo Carmesim'),
+      heritage: data.heritage ? {
+        father: { name: clampString(data.heritage.father.name, 24, 'Pai'), ancestry: data.heritage.father.ancestry },
+        mother: { name: clampString(data.heritage.mother.name, 24, 'Mãe'), ancestry: data.heritage.mother.ancestry },
+        ancestry: data.heritage.ancestry,
+        traits: data.heritage.traits.slice(0, 4).map((trait) => clampString(trait, 40, 'Traço')),
+        bonuses: {
+          vitality: Math.max(-50, Math.min(100, Math.round(data.heritage.bonuses.vitality))),
+          attack: Math.max(-20, Math.min(30, Math.round(data.heritage.bonuses.attack))),
+          defense: Math.max(-20, Math.min(30, Math.round(data.heritage.bonuses.defense))),
+          ether: Math.max(-50, Math.min(100, Math.round(data.heritage.bonuses.ether))),
+        },
+      } : null,
       region: clampString(data.region, 64, 'Império Carmesim'),
       level: Math.max(1, Math.min(99, Math.round(data.level))),
       xp: Math.max(0, Math.min(9999999, Math.round(data.xp))),
@@ -205,6 +217,7 @@ export async function loadCloudSaves(): Promise<SaveGameData[]> {
       saves.push({
         slotId: docSnap.id,
         slotName: String(data.slotName || 'Castelo Carmesim'),
+        heritage: data.heritage && typeof data.heritage === 'object' ? data.heritage as CharacterHeritage : undefined,
         region: String(data.region || 'Império Carmesim'),
         level: Number(data.level || 1),
         xp: Number(data.xp || 0),
