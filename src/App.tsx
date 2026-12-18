@@ -24,6 +24,7 @@ import {
   publishWorldSlimeState,
   saveCharacterSlot,
   signOutAccount,
+  signInAsGuest,
   subscribeAuthChanges,
   subscribeWorldActionEvents,
   subscribeWorldGlobalState,
@@ -386,12 +387,10 @@ export default function App() {
     }
   };
 
-  const handleContinueOffline = () => {
-    setGuestMode(true);
-    engineRef.current?.setOnlineMode(false);
-    engineRef.current?.setLocalUid('guest');
-    setSlots(loadLocalSlots());
-    setPhase('characters');
+  const handleContinueGuest = async () => {
+    // Firebase Anonymous Auth gives each guest a real UID, so guests participate
+    // in the same Firestore presence/world subscriptions as registered players.
+    await signInAsGuest();
   };
 
   const handleCreateCharacter = async (
@@ -506,7 +505,7 @@ export default function App() {
   const isAdmin = Boolean(user?.emailVerified && user.email?.toLowerCase() === 'o.otavio.dias.leite@gmail.com');
 
   const accountLabel = user
-    ? user.displayName || user.email || 'Jogador Online'
+    ? user.isAnonymous ? 'Visitante (Online)' : user.displayName || user.email || 'Jogador Online'
     : guestMode
       ? 'Visitante (Local)'
       : null;
@@ -529,7 +528,7 @@ export default function App() {
       {phase === 'auth' && (
         <AuthModal
           onBack={() => setPhase('title')}
-          onContinueOffline={handleContinueOffline}
+          onContinueGuest={handleContinueGuest}
         />
       )}
 
