@@ -330,44 +330,13 @@ type WorldPresenceContext = {
   isSessionIdentity: boolean;
 };
 
-let worldPresenceContextPromise: Promise<WorldPresenceContext> | null = null;
-let modernPresenceMode = false;
-let legacyPresenceMode = false;
-
 async function getWorldPresenceContext(): Promise<WorldPresenceContext> {
-  if (worldPresenceContextPromise) return worldPresenceContextPromise;
-
-  worldPresenceContextPromise = (async () => {
-    const sessionId = getWorldSessionId();
-    const appName = `silicon-age-presence-${sessionId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 90)}`;
-    const presenceApp =
-      getApps().find((candidate) => candidate.name === appName) ||
-      initializeApp(firebaseConfig, appName);
-
-    try {
-      // Separate anonymous auth gives every tab/device a distinct avatar while
-      // keeping the user's Google account and character saves untouched.
-      const presenceAuth = getAuth(presenceApp);
-      const presenceUser = presenceAuth.currentUser || (await signInAnonymously(presenceAuth)).user;
-      return {
-        uid: presenceUser.uid,
-        firestore: getFirestore(presenceApp, firebaseConfig.firestoreDatabaseId),
-        isSessionIdentity: true,
-      };
-    } catch (error) {
-      // If Anonymous Authentication is disabled in Firebase, preserve online
-      // play for regular signed-in accounts as a compatibility fallback.
-      const signedInUser = auth.currentUser;
-      if (!signedInUser) throw error;
-      console.warn('Anonymous presence auth unavailable; falling back to the signed-in account UID.');
-      return { uid: signedInUser.uid, firestore: db, isSessionIdentity: false };
-    }
-  })().catch((error) => {
-    worldPresenceContextPromise = null;
-    throw error;
-  });
-
-  return worldPresenceContextPromise;
+  // Presence must use the same authenticated identity as the character account.
+  // A separate anonymous Firebase app made lease reads fail Firestore ownership
+  // checks, after which the old fallback silently created a second avatar.
+  const currentUser = auth.currentUser;
+  if (!currentUser) throw new Error('Entre na sua conta antes de entrar no mundo online.');
+  return { uid: currentUser.uid, firestore: db, isSessionIdentity: false };
 }
 
 export async function publishWorldPresence(
@@ -389,10 +358,14 @@ export async function publishWorldPresence(
   },
 ): Promise<void> {
   const presence = await getWorldPresenceContext();
-  const presenceUid = presence.uid;
+  if (presence.uid !== uid) throw new Error('A sessão mudou. Entre novamente no mundo.');
   const playerId = `${uid}_slot_${slotIndex}`;
-  const path = `world_presence/${playerId}`;
+  const ref = doc(presence.firestore, 'world_presence', playerId);
+  const sessionId = getWorldSessionId();
   const values = {
+    uid,
+    playerId,
+    sessionId,
     characterName: data.characterName.trim().slice(0, 24) || 'Viajante',
     region: data.region,
     location: data.location,
@@ -409,93 +382,34 @@ export async function publishWorldPresence(
     updatedAt: serverTimestamp(),
   };
 
-  const writeLegacyPresence = async () => {
-    // Old deployed rules authorize only world_presence/{request.auth.uid}
-    // and accept only this legacy field set.
-    await setDoc(doc(presence.firestore, 'world_presence', presenceUid), {
-      uid: presenceUid,
-      ...values,
-    });
-    modernPresenceMode = false;
-    legacyPresenceMode = true;
-  };
-
-  const writeModernPresence = async () => {
-    const ref = doc(presence.firestore, 'world_presence', playerId);
-    const sessionId = getWorldSessionId();
-    await runTransaction(presence.firestore, async (transaction) => {
-      const existing = await transaction.get(ref);
-      if (existing.exists()) {
-        const current = existing.data();
-        const lastSeen = (current.updatedAt as Timestamp | undefined)?.toMillis?.() || 0;
-        if (
-          current.sessionId &&
-          current.sessionId !== sessionId &&
-          Date.now() - lastSeen < 15_000
-        ) {
-          throw new Error('Este personagem já está conectado em outra aba ou dispositivo.');
-        }
+  await runTransaction(presence.firestore, async (transaction) => {
+    const existing = await transaction.get(ref);
+    if (existing.exists()) {
+      const current = existing.data();
+      const lastSeen = (current.updatedAt as Timestamp | undefined)?.toMillis?.() || 0;
+      if (
+        current.sessionId &&
+        current.sessionId !== sessionId &&
+        Date.now() - lastSeen < 15_000
+      ) {
+        throw new Error('Este personagem já está conectado em outra aba ou dispositivo. Feche a outra sessão antes de entrar.');
       }
-      transaction.set(ref, {
-        uid: presenceUid,
-        playerId,
-        sessionId,
-        ...values,
-      });
-    });
-    modernPresenceMode = true;
-    legacyPresenceMode = false;
-  };
-
-  if (legacyPresenceMode) {
-    try {
-      await writeLegacyPresence();
-      return;
-    } catch (error) {
-      handleFirestoreError(error, OperationType.WRITE, `world_presence/${presenceUid}`);
     }
-  }
-
-  try {
-    // Prefer the per-character document when the new rules are deployed.
-    await writeModernPresence();
-    return;
-  } catch (modernError) {
-    if (modernError instanceof Error && modernError.message.includes('já está conectado')) {
-      throw modernError;
-    }
-    const message = modernError instanceof Error ? modernError.message : String(modernError);
-    if (!message.includes('Missing or insufficient permissions')) {
-      handleFirestoreError(modernError, OperationType.WRITE, path);
-    }
-
-    // Older deployed rules only authorize world_presence/{auth.uid}.
-    try {
-      await writeLegacyPresence();
-      legacyPresenceMode = true;
-      return;
-    } catch (legacyError) {
-      handleFirestoreError(legacyError, OperationType.WRITE, `world_presence/${presenceUid}`);
-    }
-  }
+    transaction.set(ref, values);
+  });
 }
 
 export async function clearWorldPresence(uid: string, slotIndex: number): Promise<void> {
   try {
     const presence = await getWorldPresenceContext();
-    // The session-specific legacy document is always owned by this session.
-    await deleteDoc(doc(presence.firestore, 'world_presence', presence.uid)).catch(() => {});
-    // Under the new rules, remove only the modern lease owned by this session.
-    if (modernPresenceMode) {
-      const modernRef = doc(presence.firestore, 'world_presence', `${uid}_slot_${slotIndex}`);
-      await runTransaction(presence.firestore, async (transaction) => {
-        const current = await transaction.get(modernRef);
-        if (current.exists() && current.data().sessionId === getWorldSessionId()) {
-          transaction.delete(modernRef);
-        }
-      }).catch(() => {});
-      modernPresenceMode = false;
-    }
+    if (presence.uid !== uid) return;
+    const ref = doc(presence.firestore, 'world_presence', `${uid}_slot_${slotIndex}`);
+    await runTransaction(presence.firestore, async (transaction) => {
+      const current = await transaction.get(ref);
+      if (current.exists() && current.data().sessionId === getWorldSessionId()) {
+        transaction.delete(ref);
+      }
+    });
   } catch (error) {
     console.warn('Could not clear this session world presence:', error);
   }
