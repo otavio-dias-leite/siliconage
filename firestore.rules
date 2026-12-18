@@ -461,7 +461,7 @@ service cloud.firestore {
       // session may take over only after the server-side lease has expired.
       allow update: if isSignedIn()
         && (
-          existing().uid == request.auth.uid
+          existing().sessionId == incoming().sessionId
           || existing().updatedAt < request.time - duration.value(15, 's')
         )
         && incoming().updatedAt == request.time
