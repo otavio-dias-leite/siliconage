@@ -6,6 +6,7 @@ import {
   onAuthStateChanged,
   sendEmailVerification,
   signInWithEmailAndPassword,
+  signInAnonymously,
   signInWithPopup,
   signOut,
   updateProfile,
@@ -118,6 +119,12 @@ void testConnection();
 
 export function subscribeAuthChanges(cb: (user: User | null) => void): Unsubscribe {
   return onAuthStateChanged(auth, cb);
+}
+
+export async function signInAsGuest(): Promise<User> {
+  const cred = await signInAnonymously(auth);
+  await ensureUserProfile(cred.user, 'Visitante');
+  return cred.user;
 }
 
 export async function signInWithGoogle(): Promise<User> {
