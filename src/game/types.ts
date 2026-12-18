@@ -83,6 +83,7 @@ export interface CharacterSlotData {
 
 export interface RemotePlayerPresence extends CharacterAppearance {
   uid: string;
+  playerId: string;
   characterName: string;
   region: RegionId;
   location: LocationId;
