@@ -500,7 +500,6 @@ export async function clearWorldPresence(uid: string, slotIndex: number): Promis
  * Subscribes in real time (`onSnapshot`) to ALL active online players in the shared world & interiors!
  */
 export function subscribeWorldPresence(
-  myPlayerId: string,
   myUid: string,
   onPlayers: (players: RemotePlayerPresence[]) => void,
 ): Unsubscribe {
