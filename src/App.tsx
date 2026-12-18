@@ -6,6 +6,8 @@ import {
   signInWithGoogleAccount,
   signOutAccount,
   subscribeToAuth,
+  completeGoogleRedirect,
+  getGoogleAuthErrorMessage,
 } from './game/FirebaseService';
 import { loadAllSaves } from './game/SaveSystem';
 import { TitleScreen } from './components/TitleScreen';
@@ -30,6 +32,7 @@ function SiliconAgeShell() {
   const [hud, setHud] = useState<HudSnapshot | null>(null);
   const [user, setUser] = useState<User | null>(null);
   const [authBusy, setAuthBusy] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
   const [saves, setSaves] = useState<SaveGameData[]>([]);
   const [choosingParents, setChoosingParents] = useState(false);
 
@@ -72,6 +75,7 @@ function SiliconAgeShell() {
 
   // Subscribe to Firebase Google Auth + Load IndexedDB & Cloud Saves
   useEffect(() => {
+    void completeGoogleRedirect().catch((error) => setAuthError(getGoogleAuthErrorMessage(error)));
     const refreshSaves = async () => {
       const list = await loadAllSaves();
       setSaves(list);
@@ -137,13 +141,15 @@ function SiliconAgeShell() {
   }, [hud, inventoryOpen, atlasOpen, downloadsOpen]);
 
   const handleSignInGoogle = async () => {
+    setAuthError(null);
     setAuthBusy(true);
     try {
       await signInWithGoogleAccount();
       const list = await loadAllSaves();
       setSaves(list);
     } catch (err) {
-      console.warn('Google sign-in canceled or failed:', err);
+      console.error('Google sign-in failed:', err);
+      setAuthError(getGoogleAuthErrorMessage(err));
     } finally {
       setAuthBusy(false);
     }
@@ -176,6 +182,7 @@ function SiliconAgeShell() {
         <TitleScreen
           user={user}
           authBusy={authBusy}
+          authError={authError}
           saves={saves}
           onStartNew={() => {
             setAtlasOpen(false);
