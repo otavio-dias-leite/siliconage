@@ -4,11 +4,12 @@ import {
   registerWithEmail,
   signInWithEmail,
   signInWithGoogle,
+  signInAsGuest,
 } from '../game/FirebaseMultiplayer';
 
 interface AuthModalProps {
   onBack: () => void;
-  onContinueOffline: () => void;
+  onContinueGuest: () => Promise<void>;
 }
 
 function mapFirebaseAuthError(err: unknown): string {
@@ -32,18 +33,29 @@ function mapFirebaseAuthError(err: unknown): string {
     return 'Login com Google cancelado.';
   }
   if (msg.includes('auth/operation-not-allowed')) {
-    return 'Provedor Email/Senha ainda não ativado no console do Firebase. Use Google ou Visitante.';
+    return 'Provedor necessário ainda não ativado no console do Firebase. Ative Email/Senha e acesso anônimo.';
   }
   return 'Não foi possível autenticar agora. Tente novamente ou use o modo Visitante.';
 }
 
-export function AuthModal({ onBack, onContinueOffline }: AuthModalProps) {
+export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const handleGuest = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await onContinueGuest();
+    } catch (err) {
+      setError(mapFirebaseAuthError(err));
+      setBusy(false);
+    }
+  };
 
   const handleGoogle = async () => {
     setBusy(true);
@@ -243,14 +255,15 @@ export function AuthModal({ onBack, onContinueOffline }: AuthModalProps) {
 
         {/* Clean guest/local fallback for offline testing */}
         <div className="mt-4 pt-3 border-t border-stone-700 flex items-center justify-between gap-2">
-          <span className="text-[11px] text-stone-400">Sem conta agora?</span>
+          <span className="text-[11px] text-stone-400">Sem conta? Entre como visitante online:</span>
           <button
             type="button"
-            onClick={onContinueOffline}
+            onClick={handleGuest}
+            disabled={busy}
             className="ink-button cursor-pointer flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold text-stone-200"
           >
             <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
-            Jogar como Visitante
+            Jogar como Visitante Online
           </button>
         </div>
       </div>
