@@ -430,7 +430,7 @@ service cloud.firestore {
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'characterName', 'region', 'location', 'x', 'y', 'z', 'facingAngle',
           'animState', 'armorId', 'weaponId', 'hairTone', 'eyeTone',
-          'active', 'updatedAt'
+          'sessionId', 'active', 'updatedAt'
         ]);
 
       allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
