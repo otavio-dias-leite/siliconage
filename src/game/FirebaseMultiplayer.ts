@@ -5,6 +5,7 @@ import {
   getAuth,
   onAuthStateChanged,
   sendEmailVerification,
+  sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signInAnonymously,
   signInWithPopup,
@@ -147,9 +148,14 @@ export async function registerWithEmail(
   const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
   const cleanName = displayName.trim().slice(0, 40) || email.split('@')[0] || 'Viajante';
   await updateProfile(cred.user, { displayName: cleanName });
-  sendEmailVerification(cred.user).catch(() => {});
+  await sendEmailVerification(cred.user);
   await ensureUserProfile(cred.user, cleanName);
   return cred.user;
+}
+
+
+export async function sendPasswordReset(email: string): Promise<void> {
+  await sendPasswordResetEmail(auth, email.trim());
 }
 
 export async function signOutAccount(): Promise<void> {
