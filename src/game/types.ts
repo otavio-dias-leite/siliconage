@@ -82,9 +82,23 @@ export interface FloatingDamage {
   age: number;
 }
 
+export type AncestryId = 'human' | 'siliconborn' | 'voidtouched' | 'crimsonblood';
+export interface ParentChoice { name: string; ancestry: AncestryId; }
+export interface CharacterHeritage {
+ father: ParentChoice; mother: ParentChoice; ancestry: AncestryId; traits: string[];
+ bonuses: { vitality: number; attack: number; defense: number; ether: number };
+}
+export const ANCESTRIES: Record<AncestryId, { name: string; description: string; traits: string[]; bonuses: CharacterHeritage['bonuses'] }> = {
+ human: { name:'Humano', description:'Versátil e resiliente, adaptável às artes antigas e à tecnologia.', traits:['Adaptabilidade','Vontade férrea'], bonuses:{vitality:12,attack:2,defense:2,ether:0}},
+ siliconborn: { name:'Nascido do Silício', description:'Carne atravessada por cristais vivos e circuitos arcanos.', traits:['Núcleo cristalino','Mente sintética'], bonuses:{vitality:0,attack:5,defense:3,ether:18}},
+ voidtouched: { name:'Tocado pelo Vazio', description:'Linhagem alterada pela energia entre dimensões.', traits:['Visão do além','Fluxo abissal'], bonuses:{vitality:-8,attack:3,defense:0,ether:30}},
+ crimsonblood: { name:'Sangue Carmesim', description:'Descendentes dos antigos guardiões da Lua de Sangue.', traits:['Sangue fervente','Pele de guerra'], bonuses:{vitality:28,attack:4,defense:4,ether:-8}},
+};
+
 export interface SaveGameData {
   slotId: string;
   slotName: string;
+  heritage?: CharacterHeritage;
   region: string;
   level: number;
   xp: number;
