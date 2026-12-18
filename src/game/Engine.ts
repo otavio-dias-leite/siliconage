@@ -8,6 +8,7 @@ import {
   type FloatingDamage,
   type GameScreenState,
   type HudSnapshot,
+  type CharacterHeritage,
   type MinimapEntity,
   type SaveGameData,
 } from './types';
@@ -99,6 +100,7 @@ export class SiliconAgeEngine {
   private atk = 78;
   private def = 32;
 
+  private heritage: CharacterHeritage | null = null;
   private equippedWeapon = 'crimson_blade';
   private equippedArmor = 'obsidian_plate';
   private equippedRelic = '';
@@ -226,10 +228,11 @@ export class SiliconAgeEngine {
       equippedArmor: this.equippedArmor,
       equippedRelic: this.equippedRelic,
     });
-    this.atk = computed.atk;
-    this.def = computed.def;
-    this.maxHp = computed.maxHp;
-    this.maxMp = computed.maxMp;
+    const inherited = this.heritage?.bonuses;
+    this.atk = computed.atk + (inherited?.attack ?? 0);
+    this.def = computed.def + (inherited?.defense ?? 0);
+    this.maxHp = computed.maxHp + (inherited?.vitality ?? 0);
+    this.maxMp = computed.maxMp + (inherited?.ether ?? 0);
     if (fillVitals) {
       this.hp = this.maxHp;
       this.ghostHp = this.maxHp;
@@ -241,8 +244,9 @@ export class SiliconAgeEngine {
     this.hero.setWeaponVisual(this.equippedWeapon);
   }
 
-  public startNewGame(): void {
+  public startNewGame(heritage?: CharacterHeritage): void {
     this.audio.unlock();
+    this.heritage = heritage ?? null;
     this.resetWorldState();
     this.screen = 'playing';
     document.body.dataset.state = 'playing';
@@ -254,6 +258,7 @@ export class SiliconAgeEngine {
 
   public loadSave(save: SaveGameData): void {
     this.audio.unlock();
+    this.heritage = save.heritage ?? null;
     this.resetWorldState(save.bossDefeated);
     this.level = save.level || 15;
     this.xp = save.xp || 0;
@@ -296,6 +301,7 @@ export class SiliconAgeEngine {
     return {
       slotId,
       slotName: this.world.getZoneLabel(this.world.getZoneAt(this.px, this.pz)),
+      heritage: this.heritage ?? undefined,
       region: 'Império Carmesim',
       level: this.level,
       xp: this.xp,
