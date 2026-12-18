@@ -2,31 +2,25 @@
 
 @layer base {
   :root {
-    --font-display: 'Cinzel', Georgia, serif;
-    --font-body: 'Crimson Pro', Georgia, serif;
-    --font-mono: 'JetBrains Mono', monospace;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
   }
 
-  html, body, #root {
+  html,
+  body,
+  #root {
     width: 100%;
     height: 100%;
     margin: 0;
     padding: 0;
     overflow: hidden;
-    background-color: #09060e;
-    color: #ebe5f5;
-    font-family: var(--font-body);
+    background-color: #8ec6e8;
+    color: #17151c;
+    font-family: var(--font-mono);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     -webkit-tap-highlight-color: transparent;
     touch-action: none;
   }
-}
-
-.font-gothic {
-  font-family: var(--font-display);
-}
-
-.font-prose {
-  font-family: var(--font-body);
 }
 
 .font-tabular {
@@ -34,60 +28,57 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Crisp pixel-art gothic iron framing matching Silicon Age reference HUD */
-.gothic-frame {
-  background: rgba(13, 9, 20, 0.92);
-  border: 2px solid #3c2f4d;
+/* Illustrated 2.5D ink-outlined game HUD plaques (solid rgba, zero backdrop-blur over WebGL) */
+.ink-panel {
+  background: rgba(24, 22, 30, 0.92);
+  border: 2px solid #100e14;
   box-shadow:
-    inset 0 0 0 1px #191224,
-    0 0 0 1px #06040a,
-    0 6px 20px rgba(0, 0, 0, 0.72);
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 4px 0 rgba(16, 14, 20, 0.45);
 }
 
-.gothic-slot {
-  background: rgba(14, 10, 22, 0.94);
-  border: 2px solid #4c3d5e;
+.ink-button {
+  background: rgba(24, 22, 30, 0.92);
+  border: 2px solid #100e14;
   box-shadow:
-    inset 0 0 0 1px #1e162b,
-    0 0 0 1px #050308,
-    0 3px 10px rgba(0, 0, 0, 0.75);
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 3px 0 rgba(16, 14, 20, 0.5);
+  transition: transform 110ms ease, background-color 120ms ease, border-color 120ms ease;
 }
 
-.gothic-slot-active {
-  border-color: #c92a3e;
+.ink-button:hover {
+  background: rgba(38, 35, 48, 0.96);
+  border-color: #d62839;
+}
+
+.ink-button:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 rgba(16, 14, 20, 0.5);
+}
+
+.ink-cta {
+  background: #c42333;
+  border: 2.5px solid #141118;
   box-shadow:
-    inset 0 0 10px rgba(201, 42, 62, 0.35),
-    0 0 0 1px #050308,
-    0 0 12px rgba(201, 42, 62, 0.35);
+    inset 0 2px 0 rgba(255, 195, 195, 0.35),
+    inset 0 -3px 0 rgba(95, 12, 22, 0.6),
+    0 5px 0 rgba(20, 17, 24, 0.72);
+  transition: transform 110ms ease, background-color 120ms ease;
 }
 
-.gothic-slot-cyan {
-  border-color: #18b8d6;
+.ink-cta:hover {
+  background: #d92b3d;
+}
+
+.ink-cta:active {
+  transform: translateY(3px);
   box-shadow:
-    inset 0 0 10px rgba(24, 184, 214, 0.3),
-    0 0 0 1px #050308,
-    0 0 12px rgba(24, 184, 214, 0.3);
+    inset 0 2px 0 rgba(255, 195, 195, 0.3),
+    0 2px 0 rgba(20, 17, 24, 0.72);
 }
 
-.hud-text-shadow {
-  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.95), 0 0 2px #000000;
-}
-
-.pixelated {
-  image-rendering: pixelated;
-  image-rendering: crisp-edges;
-}
-
-/* Scrollbar styling for modals */
-.gothic-scroll::-webkit-scrollbar {
-  width: 6px;
-}
-.gothic-scroll::-webkit-scrollbar-track {
-  background: #0d0914;
-}
-.gothic-scroll::-webkit-scrollbar-thumb {
-  background: #443459;
-}
-.gothic-scroll::-webkit-scrollbar-thumb:hover {
-  background: #8c2233;
+.ink-outline-text {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3px #141118;
+  text-shadow: 0 2px 0 rgba(20, 17, 24, 0.6);
 }
