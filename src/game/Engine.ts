@@ -35,6 +35,7 @@ import {
   type NearbyPortalInfo,
 } from './WorldRegions';
 import { createWorldTexturePack, type WorldTexturePack } from './WorldTextures';
+import { WorldContentSystem, type WorldSpriteAsset } from './WorldContentSystem';
 import type {
   ActivePrompt,
   ArmorId,
@@ -168,6 +169,7 @@ export class SiliconAgeEngine {
   private world: ContinentWorld;
   private slimes: SlimeWorldSystem;
   private npcs: NpcWorldSystem;
+  private worldContent: WorldContentSystem;
   private localActor: LayeredChibiActor;
   private remoteActors = new Map<string, RemoteActorEntry>();
   private audio = new MeadowAudio();
@@ -366,6 +368,8 @@ export class SiliconAgeEngine {
 
     this.npcs = createNpcWorldSystem(this.textures.contactShadow);
     this.scene.add(this.npcs.root);
+    this.worldContent = new WorldContentSystem();
+    this.scene.add(this.worldContent.root);
 
     this.localActor = createLayeredChibiActor(this.textures.contactShadow);
     this.scene.add(this.localActor.group);
@@ -1054,6 +1058,11 @@ export class SiliconAgeEngine {
     };
   }
 
+  /** Replaces the shared, administrator-authored sprite catalog in the live world. */
+  public applyWorldAssets(assets: WorldSpriteAsset[]) {
+    this.worldContent.setAssets(assets);
+  }
+
   // --- Shared Online Multiplayer Remote Receivers ---
   public updateRemotePlayers(remotes: RemotePlayerPresence[]) {
     const seen = new Set<string>();
@@ -1524,6 +1533,7 @@ export class SiliconAgeEngine {
 
       this.world.update(this.elapsed, dt, this.camera, this.location);
       this.slimes.root.visible = this.location === 'overworld';
+      this.worldContent.update(this.elapsed, this.camera, this.location, this.currentRegion);
 
       if (this.phase !== 'playing') {
         this.player.animTime += dt;
@@ -1855,6 +1865,7 @@ export class SiliconAgeEngine {
     this.particleMat.dispose();
     this.localActor.dispose();
     this.npcs.dispose();
+    this.worldContent.dispose();
     this.slimes.dispose();
     this.world.dispose();
     this.textures.dispose();
