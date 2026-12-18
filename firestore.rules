@@ -392,6 +392,24 @@ service cloud.firestore {
     }
 
     // Shared Online Multiplayer World Presence (Zero PII — live player avatars in same world & interiors)
+    // Administrative world editor. The verified Firebase token, not client UI state, authorizes writes.
+    match /world_config/{configId} {
+      function isWorldAdmin() {
+        return request.auth != null
+          && request.auth.token.email_verified == true
+          && request.auth.token.email == 'o.otavio.dias.leite@gmail.com';
+      }
+      allow get: if isWorldAdmin() && configId == 'live';
+      allow list: if false;
+      allow create, update: if isWorldAdmin()
+        && configId == 'live'
+        && request.resource.data.keys().hasOnly(['config', 'updatedAt', 'updatedBy'])
+        && request.resource.data.config is map
+        && request.resource.data.updatedBy == request.auth.uid
+        && request.resource.data.updatedAt == request.time;
+      allow delete: if false;
+    }
+
     match /world_presence/{userId} {
       allow get: if isSignedIn() && isValidId(userId);
       allow list: if isSignedIn() && resource.data.active == true;
