@@ -146,6 +146,7 @@ export default function App() {
   const userRef = useRef<User | null>(null);
   const guestRef = useRef(false);
   const activeSlotRef = useRef<CharacterSlotData | null>(null);
+  const presenceConflictRef = useRef(false);
   const phaseRef = useRef<GamePhase>('title');
   const slotsRef = useRef<Array<CharacterSlotData | null>>(slots);
 
@@ -361,7 +362,18 @@ export default function App() {
         weaponId: snap.appearance.weaponId,
         hairTone: snap.appearance.hairTone,
         eyeTone: snap.appearance.eyeTone,
-      }).catch((error) => console.error('Could not publish player presence:', error));
+      }).catch((error) => {
+        const message = error instanceof Error ? error.message : String(error);
+        if (message.includes('já está conectado')) {
+          if (!presenceConflictRef.current) {
+            presenceConflictRef.current = true;
+            window.alert('Esta sessão perdeu a posse do personagem. O personagem já está ativo em outra sessão; você voltou à seleção.');
+          }
+          setPhase('characters');
+        } else {
+          console.error('Could not publish player presence:', error);
+        }
+      });
     }, 1100);
 
     const onBeforeUnload = () => {
@@ -469,6 +481,7 @@ export default function App() {
         return;
       }
     }
+    presenceConflictRef.current = false;
     setActiveSlot(slot);
     engineRef.current?.loadCharacterIntoWorld(slot, false);
     publishJoinArrival(slot);
@@ -518,6 +531,7 @@ export default function App() {
         return;
       }
     }
+    presenceConflictRef.current = false;
     setActiveSlot(updated);
     const nextSlots = [...slots];
     nextSlots[updated.slotIndex] = updated;
