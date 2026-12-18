@@ -432,7 +432,7 @@ service cloud.firestore {
           'active', 'updatedAt'
         ]);
 
-      allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
+      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
     }
 
     // Shared Live Elemental Slimes — combat by ANY player updates slime HP & respawn for ALL players!
