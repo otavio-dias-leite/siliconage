@@ -315,7 +315,7 @@ export default function App() {
 
     const currentSlot = activeSlotRef.current;
     const myPlayerId = currentSlot ? `${user.uid}_slot_${currentSlot.slotIndex}` : '';
-    const unsubPresence = subscribeWorldPresence(myPlayerId, (remotes) => {
+    const unsubPresence = subscribeWorldPresence(myPlayerId, user.uid, (remotes) => {
       engineRef.current?.updateRemotePlayers(remotes);
     });
 
