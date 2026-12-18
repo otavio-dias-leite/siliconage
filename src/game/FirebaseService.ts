@@ -4,6 +4,8 @@ import {
   GoogleAuthProvider,
   onAuthStateChanged,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -96,10 +98,35 @@ export function subscribeToAuth(cb: (user: User | null) => void): () => void {
   return onAuthStateChanged(auth, cb);
 }
 
-export async function signInWithGoogleAccount(): Promise<User> {
-  const result = await signInWithPopup(auth, googleProvider);
-  await ensureUserProfile(result.user);
-  return result.user;
+export async function signInWithGoogleAccount(): Promise<User | null> {
+  try {
+    const result = await signInWithPopup(auth, googleProvider);
+    void ensureUserProfile(result.user).catch((error) => console.error('Login concluído; falha ao sincronizar perfil:', error));
+    return result.user;
+  } catch (error) {
+    const code = (error as { code?: string })?.code;
+    if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+      await signInWithRedirect(auth, googleProvider);
+      return null;
+    }
+    throw error;
+  }
+}
+export async function completeGoogleRedirect(): Promise<void> {
+  const result = await getRedirectResult(auth);
+  if (result?.user) void ensureUserProfile(result.user).catch((error) => console.error('Login concluído; falha ao sincronizar perfil:', error));
+}
+export function getGoogleAuthErrorMessage(error: unknown): string {
+  const code = (error as { code?: string })?.code;
+  const messages: Record<string, string> = {
+    'auth/unauthorized-domain': 'Este domínio ainda não está autorizado no Firebase Authentication.',
+    'auth/operation-not-allowed': 'O login Google está desativado no Firebase Console.',
+    'auth/popup-blocked': 'O navegador bloqueou a janela Google. Permita pop-ups e tente novamente.',
+    'auth/popup-closed-by-user': 'A janela de login foi fechada antes da conclusão.',
+    'auth/network-request-failed': 'Falha de rede ao conectar ao Google. Verifique sua conexão.',
+    'auth/invalid-api-key': 'A chave pública do Firebase está inválida.',
+  };
+  return messages[code || ''] || `Não foi possível entrar com Google${code ? ` (${code})` : ''}. Verifique a configuração do Firebase.`;
 }
 
 export async function signOutAccount(): Promise<void> {
