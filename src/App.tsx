@@ -354,7 +354,7 @@ export default function App() {
 
     const onBeforeUnload = () => {
       const slot = activeSlotRef.current;
-      if (slot) void clearWorldPresence(user.uid, slot.slotIndex);
+      if (currentSlot) void clearWorldPresence(user.uid, currentSlot.slotIndex);
     };
     window.addEventListener('beforeunload', onBeforeUnload);
 
@@ -365,7 +365,7 @@ export default function App() {
       unsubEvents();
       clearInterval(interval);
       window.removeEventListener('beforeunload', onBeforeUnload);
-      void clearWorldPresence(user.uid);
+      if (currentSlot) void clearWorldPresence(user.uid, currentSlot.slotIndex);
     };
   }, [user, guestMode, activeSlot?.slotIndex]);
 
