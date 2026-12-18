@@ -1395,9 +1395,7 @@ export class SiliconAgeEngine {
         continue;
       }
 
-      const sameLocation = this.location === 'overworld'
-        ? entry.location === 'overworld'
-        : entry.location === this.location && entry.region === this.currentRegion;
+      const sameLocation = entry.location === this.location;
       entry.state.animTime += dt;
       const dx = entry.targetX - entry.state.x;
       const dz = entry.targetZ - entry.state.z;
