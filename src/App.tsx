@@ -31,6 +31,7 @@ import {
   subscribeWorldPresence,
   subscribeWorldSlimes,
 } from './game/FirebaseMultiplayer';
+import { subscribeWorldConfig } from './game/AdminWorldConfig';
 import { REGIONS } from './game/WorldRegions';
 import type {
   ArmorId,
@@ -305,6 +306,17 @@ export default function App() {
     });
     return () => unsub();
   }, [setPhase]);
+
+  // Shared admin-authored assets are streamed to every signed-in player.
+  useEffect(() => {
+    if (!user) {
+      engineRef.current?.applyWorldAssets([]);
+      return;
+    }
+    return subscribeWorldConfig((config) => {
+      engineRef.current?.applyWorldAssets(config.assets || []);
+    });
+  }, [user]);
 
   // FULL SHARED ONLINE WORLD SYNC (Players + Slimes + Global Monument + Live World Impact Feed!)
   useEffect(() => {
