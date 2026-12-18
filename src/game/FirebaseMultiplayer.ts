@@ -312,6 +312,7 @@ export async function deleteCharacterSlot(uid: string, slotIndex: number): Promi
  */
 export async function publishWorldPresence(
   uid: string,
+  slotIndex: number,
   data: {
     characterName: string;
     region: RegionId;
@@ -327,11 +328,13 @@ export async function publishWorldPresence(
     eyeTone: CharacterSlotData['eyeTone'];
   },
 ): Promise<void> {
-  const path = `world_presence/${uid}`;
-  const ref = doc(db, 'world_presence', uid);
+  const playerId = `${uid}_slot_${slotIndex}`;
+  const path = `world_presence/${playerId}`;
+  const ref = doc(db, 'world_presence', playerId);
   try {
     await setDoc(ref, {
       uid,
+      playerId,
       characterName: data.characterName.trim().slice(0, 24) || 'Viajante',
       region: data.region,
       location: data.location,
@@ -352,10 +355,11 @@ export async function publishWorldPresence(
   }
 }
 
-export async function clearWorldPresence(uid: string): Promise<void> {
-  const path = `world_presence/${uid}`;
+export async function clearWorldPresence(uid: string, slotIndex: number): Promise<void> {
+  const playerId = `${uid}_slot_${slotIndex}`;
+  const path = `world_presence/${playerId}`;
   try {
-    await deleteDoc(doc(db, 'world_presence', uid));
+    await deleteDoc(doc(db, 'world_presence', playerId));
   } catch (error) {
     console.warn('Could not clear world presence:', path, error);
   }
@@ -365,7 +369,7 @@ export async function clearWorldPresence(uid: string): Promise<void> {
  * Subscribes in real time (`onSnapshot`) to ALL active online players in the shared world & interiors!
  */
 export function subscribeWorldPresence(
-  myUid: string,
+  myPlayerId: string,
   onPlayers: (players: RemotePlayerPresence[]) => void,
 ): Unsubscribe {
   const path = 'world_presence';
@@ -382,13 +386,14 @@ export function subscribeWorldPresence(
       const remotes: RemotePlayerPresence[] = [];
       snapshot.forEach((docSnap) => {
         const d = docSnap.data();
-        if (d.uid === myUid) return;
+        if (d.playerId === myPlayerId) return;
         const ts = d.updatedAt as Timestamp | null;
         const updatedMs = ts?.toMillis ? ts.toMillis() : now;
         if (now - updatedMs > 120_000) return;
 
         remotes.push({
           uid: String(d.uid),
+          playerId: String(d.playerId || docSnap.id),
           characterName: String(d.characterName || 'Viajante'),
           region: (d.region as RegionId) || 'meadow',
           location: (d.location as LocationId) || 'overworld',
