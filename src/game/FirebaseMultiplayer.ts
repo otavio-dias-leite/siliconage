@@ -1,4 +1,4 @@
-import { getApps, initializeApp } from 'firebase/app';
+import { initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   createUserWithEmailAndPassword,
@@ -327,7 +327,6 @@ const PRESENCE_ABANDONED_MS = 180_000;
 type WorldPresenceContext = {
   uid: string;
   firestore: ReturnType<typeof getFirestore>;
-  isSessionIdentity: boolean;
 };
 
 async function getWorldPresenceContext(): Promise<WorldPresenceContext> {
@@ -336,7 +335,7 @@ async function getWorldPresenceContext(): Promise<WorldPresenceContext> {
   // checks, after which the old fallback silently created a second avatar.
   const currentUser = auth.currentUser;
   if (!currentUser) throw new Error('Entre na sua conta antes de entrar no mundo online.');
-  return { uid: currentUser.uid, firestore: db, isSessionIdentity: false };
+  return { uid: currentUser.uid, firestore: db };
 }
 
 export async function publishWorldPresence(
