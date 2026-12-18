@@ -323,6 +323,9 @@ function getWorldSessionId(): string {
 const PRESENCE_STALE_MS = 20_000;
 /** Records older than this on first sight belong to clients that vanished long ago. */
 const PRESENCE_ABANDONED_MS = 180_000;
+// If Firestore denies presence writes, keep the game playable in degraded mode
+// instead of blocking character entry or flooding the console every tick.
+let presenceWritesUnavailable = false;
 
 type WorldPresenceContext = {
   uid: string;
@@ -356,6 +359,7 @@ export async function publishWorldPresence(
     eyeTone: CharacterSlotData['eyeTone'];
   },
 ): Promise<void> {
+  if (presenceWritesUnavailable) return;
   const presence = await getWorldPresenceContext();
   if (presence.uid !== uid) throw new Error('A sessão mudou. Entre novamente no mundo.');
   const playerId = `${uid}_slot_${slotIndex}`;
@@ -391,7 +395,9 @@ export async function publishWorldPresence(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (message.includes('Missing or insufficient permissions')) {
-      throw new Error('Este personagem já está conectado em outra aba ou dispositivo, ou as regras multiplayer do Firebase ainda não foram publicadas.');
+      presenceWritesUnavailable = true;
+      console.warn('Multiplayer presence is unavailable because Firestore denied world_presence writes. Continuing in single-player mode until permissions are fixed.');
+      return;
     }
     throw error;
   }
