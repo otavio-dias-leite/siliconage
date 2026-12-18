@@ -60,7 +60,7 @@ function SiliconAgeShell() {
     // Support ?autostart=1 for instant testing & direct web launch
     const params = new URLSearchParams(window.location.search);
     if (params.get('autostart') === '1') {
-      engine.startNewGame();
+      setChoosingParents(true);
     }
 
     return () => {
