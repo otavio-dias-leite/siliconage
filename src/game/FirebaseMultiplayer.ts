@@ -159,10 +159,6 @@ export async function sendPasswordReset(email: string): Promise<void> {
 }
 
 export async function signOutAccount(): Promise<void> {
-  const uid = auth.currentUser?.uid;
-  if (uid) {
-    await clearWorldPresence(uid).catch(() => {});
-  }
   await signOut(auth);
 }
 
