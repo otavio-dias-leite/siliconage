@@ -445,7 +445,7 @@ service cloud.firestore {
 
     match /world_presence/{playerId} {
       // `resource == null` lets the slot-lease transaction read a not-yet-existing document.
-      allow get: if isSignedIn() && (resource == null || resource.data.uid == request.auth.uid);
+      allow get: if isSignedIn() && (resource == null || resource.data.active == true);
       allow list: if isSignedIn() && resource.data.active == true;
 
       // Accept both the legacy per-session UID document and the newer account-slot document.
@@ -456,8 +456,13 @@ service cloud.firestore {
           || isValidWorldPresence(incoming(), playerId)
         );
 
+      // A live lease can only be renewed by its owner/session. A different
+      // session may take over only after the server-side lease has expired.
       allow update: if isSignedIn()
-        && existing().uid == request.auth.uid
+        && (
+          existing().uid == request.auth.uid
+          || existing().updatedAt < request.time - duration.value(15, 's')
+        )
         && incoming().updatedAt == request.time
         && (
           isValidLegacyWorldPresence(incoming(), playerId)
