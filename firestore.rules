@@ -62,6 +62,26 @@ service cloud.firestore {
         && (list.size() == 0 || (list[0] is number && list[0] >= 0 && list[0] <= 999));
     }
 
+    function isValidHeritage(heritage) {
+      return heritage is map
+        && heritage.keys().hasOnly(['father', 'mother', 'ancestry', 'traits', 'bonuses'])
+        && heritage.father is map && heritage.mother is map
+        && heritage.father.keys().hasOnly(['name', 'ancestry'])
+        && heritage.mother.keys().hasOnly(['name', 'ancestry'])
+        && heritage.father.name is string && heritage.father.name.size() <= 24
+        && heritage.mother.name is string && heritage.mother.name.size() <= 24
+        && heritage.father.ancestry in ['human', 'siliconborn', 'voidtouched', 'crimsonblood']
+        && heritage.mother.ancestry in ['human', 'siliconborn', 'voidtouched', 'crimsonblood']
+        && heritage.ancestry in ['human', 'siliconborn', 'voidtouched', 'crimsonblood']
+        && isValidStringList(heritage.traits, 4)
+        && heritage.bonuses is map
+        && heritage.bonuses.keys().hasOnly(['vitality', 'attack', 'defense', 'ether'])
+        && heritage.bonuses.vitality is number && heritage.bonuses.vitality >= -50 && heritage.bonuses.vitality <= 100
+        && heritage.bonuses.attack is number && heritage.bonuses.attack >= -20 && heritage.bonuses.attack <= 30
+        && heritage.bonuses.defense is number && heritage.bonuses.defense >= -20 && heritage.bonuses.defense <= 30
+        && heritage.bonuses.ether is number && heritage.bonuses.ether >= -50 && heritage.bonuses.ether <= 100;
+    }
+
     function isValidCloudSave(data, userId) {
       return data.keys().hasAll([
           'ownerId', 'slotName', 'region', 'level', 'xp', 'hp', 'maxHp',
@@ -77,8 +97,9 @@ service cloud.firestore {
           'equippedWeapon', 'equippedArmor', 'equippedRelic',
           'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
           'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
-          'createdAt', 'updatedAt'
+          'createdAt', 'updatedAt', 'heritage'
         ])
+        && (!('heritage' in data.keys()) || isValidHeritage(data.heritage))
         && data.ownerId is string
         && data.ownerId.size() >= 1
         && data.ownerId.size() <= 128
@@ -170,7 +191,7 @@ service cloud.firestore {
             'equippedWeapon', 'equippedArmor', 'equippedRelic',
             'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
             'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
-            'updatedAt'
+            'updatedAt', 'heritage'
           ]);
 
         allow delete: if isVerified()
