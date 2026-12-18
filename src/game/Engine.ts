@@ -1051,8 +1051,9 @@ export class SiliconAgeEngine {
     const now = performance.now();
 
     for (const rp of remotes) {
-      seen.add(rp.uid);
-      let entry = this.remoteActors.get(rp.uid);
+      const remoteId = rp.playerId || `${rp.uid}_${rp.characterName}`;
+      seen.add(remoteId);
+      let entry = this.remoteActors.get(remoteId);
       if (!entry) {
         const actor = createLayeredChibiActor(this.textures.contactShadow, rp.characterName);
         this.scene.add(actor.group);
@@ -1060,7 +1061,7 @@ export class SiliconAgeEngine {
         state.y = rp.y;
         state.animState = rp.animState;
         entry = {
-          uid: rp.uid,
+          uid: remoteId,
           actor,
           state,
           location: rp.location,
@@ -1078,7 +1079,7 @@ export class SiliconAgeEngine {
           characterName: rp.characterName,
           lastSeenMs: now,
         };
-        this.remoteActors.set(rp.uid, entry);
+        this.remoteActors.set(remoteId, entry);
       } else {
         entry.location = rp.location;
         entry.region = rp.region;
@@ -1394,7 +1395,7 @@ export class SiliconAgeEngine {
         continue;
       }
 
-      const sameLocation = entry.location === this.location;
+      const sameLocation = entry.region === this.currentRegion && entry.location === this.location;
       entry.state.animTime += dt;
       const dx = entry.targetX - entry.state.x;
       const dz = entry.targetZ - entry.state.z;
