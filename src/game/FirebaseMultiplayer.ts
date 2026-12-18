@@ -447,8 +447,9 @@ export function subscribeWorldPresence(
           const liveIds = new Set<string>();
           snapshot.forEach((docSnap) => {
             const d = docSnap.data();
-            // Ignore only this browser session and old records from this account.
-            if (d.uid === presence.uid) return;
+            // Ignore only this exact browser session. Other slots on the same
+            // account remain visible and are protected by their own lease.
+            if (d.sessionId === getWorldSessionId()) return;
             if (!d.playerId && d.uid === myUid) return;
 
             const ts = d.updatedAt as Timestamp | null;
