@@ -1,7 +1,7 @@
 import type { CastleZone, MusicMood } from './types';
 
-const TRACK_EXTERIOR = '/assets/aistudio/The_Last_Prayer_Of_Iron_96147c48.mp3';
-const TRACK_COMBAT = '/assets/aistudio/The_Weight_of_Stone_39ddc2d9.mp3';
+const TRACK_EXTERIOR = `${import.meta.env.BASE_URL}assets/aistudio/The_Last_Prayer_Of_Iron_96147c48.mp3`;
+const TRACK_COMBAT = `${import.meta.env.BASE_URL}assets/aistudio/The_Weight_of_Stone_39ddc2d9.mp3`;
 
 // D Phrygian / Harmonic Minor frequencies for procedural Gothic Synthwave & Calm Interludes
 const SCALE_CALM = [146.83, 155.56, 174.61, 220.0, 233.08, 293.66, 329.63, 349.23, 440.0];
