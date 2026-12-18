@@ -120,7 +120,7 @@ service cloud.firestore {
           'hairTone', 'eyeTone', 'active', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'playerId', 'characterName', 'region', 'location', 'x', 'y', 'z',
+          'uid', 'playerId', 'sessionId', 'characterName', 'region', 'location', 'x', 'y', 'z',
           'facingAngle', 'animState', 'armorId', 'weaponId',
           'hairTone', 'eyeTone', 'active', 'updatedAt'
         ])
