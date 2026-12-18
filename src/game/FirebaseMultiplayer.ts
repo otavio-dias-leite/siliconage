@@ -308,6 +308,7 @@ export async function deleteCharacterSlot(uid: string, slotIndex: number): Promi
  * Publishes live player transform, interior location, animation & exact held item to `world_presence/{uid}`.
  */
 let cachedWorldSessionId: string | null = null;
+let legacyPresenceMode = false;
 function getWorldSessionId(): string {
   if (cachedWorldSessionId) return cachedWorldSessionId;
   try {
@@ -378,6 +379,35 @@ export async function publishWorldPresence(
     });
   } catch (error) {
     if (error instanceof Error && error.message.includes('já está conectado')) throw error;
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('Missing or insufficient permissions')) {
+      // Compatibility with Firebase projects whose deployed rules still require world_presence/{uid}.
+      // This preserves online play while the per-character rules are being deployed.
+      try {
+        await setDoc(doc(db, 'world_presence', uid), {
+          uid,
+          characterName: data.characterName.trim().slice(0, 24) || 'Viajante',
+          region: data.region,
+          location: data.location,
+          x: Math.max(-590, Math.min(2590, Number(data.x.toFixed(2)))),
+          y: Math.max(-90, Math.min(290, Number(data.y.toFixed(2)))),
+          z: Math.max(-590, Math.min(590, Number(data.z.toFixed(2)))),
+          facingAngle: Math.max(-9.9, Math.min(9.9, Number(data.facingAngle.toFixed(3)))),
+          animState: data.animState,
+          armorId: data.armorId,
+          weaponId: data.weaponId,
+          hairTone: data.hairTone,
+          eyeTone: data.eyeTone,
+          active: true,
+          updatedAt: serverTimestamp(),
+        });
+        legacyPresenceMode = true;
+        console.warn('Using legacy single-character world presence until Firestore rules are deployed.');
+        return;
+      } catch (legacyError) {
+        handleFirestoreError(legacyError, OperationType.WRITE, `world_presence/${uid}`);
+      }
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -386,6 +416,10 @@ export async function clearWorldPresence(uid: string, slotIndex: number): Promis
   const playerId = `${uid}_slot_${slotIndex}`;
   const path = `world_presence/${playerId}`;
   try {
+    if (legacyPresenceMode) {
+      await deleteDoc(doc(db, 'world_presence', uid));
+      return;
+    }
     const ref = doc(db, 'world_presence', playerId);
     const sessionId = getWorldSessionId();
     await runTransaction(db, async (transaction) => {
@@ -402,6 +436,7 @@ export async function clearWorldPresence(uid: string, slotIndex: number): Promis
  */
 export function subscribeWorldPresence(
   myPlayerId: string,
+  myUid: string,
   onPlayers: (players: RemotePlayerPresence[]) => void,
 ): Unsubscribe {
   const path = 'world_presence';
@@ -418,7 +453,7 @@ export function subscribeWorldPresence(
       const remotes: RemotePlayerPresence[] = [];
       snapshot.forEach((docSnap) => {
         const d = docSnap.data();
-        if (d.playerId === myPlayerId) return;
+        if (d.playerId === myPlayerId || (!d.playerId && d.uid === myUid)) return;
         const ts = d.updatedAt as Timestamp | null;
         const updatedMs = ts?.toMillis ? ts.toMillis() : now;
         if (now - updatedMs > 120_000) return;
