@@ -31,7 +31,7 @@ export function TitleScreen({
     <div className="fixed inset-0 z-30 flex flex-col justify-between overflow-hidden bg-[#09060e]/65">
       {/* User-supplied Silicon Age Key Art Backdrop (includes iconic SILICON AGE logo in upper-left) */}
       <img
-        src="/assets/aistudio/image_3fd5d67a.png"
+        src={`${import.meta.env.BASE_URL}assets/aistudio/image_3fd5d67a.png`}
         alt="Silicon Age — Castelo Carmesim sob a Lua Vermelha e a Torre Arcana"
         referrerPolicy="no-referrer"
         className="absolute inset-0 w-full h-full object-cover object-center pointer-events-none"
