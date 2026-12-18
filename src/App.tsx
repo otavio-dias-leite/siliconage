@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
+import { AdminPanel } from './components/AdminPanel';
 import { AuthModal } from './components/AuthModal';
 import { CharacterSelectScreen } from './components/CharacterSelectScreen';
 import { FirstPersonWeaponOverlay } from './components/FirstPersonWeaponOverlay';
@@ -131,6 +132,7 @@ export default function App() {
   const [hud, setHud] = useState<HudState>(INITIAL_HUD);
   const [phase, setPhaseState] = useState<GamePhase>('title');
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
   const [mouseSensitivity, setMouseSensitivity] = useState(1.0);
 
   const [user, setUser] = useState<User | null>(null);
@@ -501,6 +503,8 @@ export default function App() {
     setPhase('title');
   };
 
+  const isAdmin = Boolean(user?.emailVerified && user.email?.toLowerCase() === 'o.otavio.dias.leite@gmail.com');
+
   const accountLabel = user
     ? user.displayName || user.email || 'Jogador Online'
     : guestMode
@@ -517,6 +521,8 @@ export default function App() {
           onOpenOptions={() => setOptionsOpen(true)}
           onExit={() => setPhase('exited')}
           accountLabel={accountLabel}
+          isAdmin={isAdmin}
+          onOpenAdmin={() => setAdminOpen(true)}
         />
       )}
 
@@ -674,6 +680,8 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {adminOpen && isAdmin && <AdminPanel onClose={() => setAdminOpen(false)} />}
 
       <OptionsModal
         open={optionsOpen}
