@@ -5,6 +5,7 @@ import type { SaveGameData } from '../game/types';
 interface TitleScreenProps {
   user: User | null;
   authBusy: boolean;
+  authError?: string | null;
   saves: SaveGameData[];
   onStartNew: () => void;
   onContinue: (save: SaveGameData) => void;
@@ -17,6 +18,7 @@ interface TitleScreenProps {
 export function TitleScreen({
   user,
   authBusy,
+  authError,
   saves,
   onStartNew,
   onContinue,
@@ -80,6 +82,7 @@ export function TitleScreen({
               <span>{authBusy ? 'Conectando...' : 'Entrar com Google'}</span>
             </button>
           )}
+          {authError && !user && <p role="alert" className="max-w-[260px] text-right text-[11px] leading-snug text-[#ff9ca8]">{authError}</p>}
         </div>
       </div>
 
