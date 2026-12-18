@@ -2,36 +2,34 @@
 
 **Onde a tecnologia ancestral de silício se tornou magia.**
 
-## Recursos Implementados (Vertical Slice — O Castelo Carmesim)
-- **Mundo 3D Pixel Art Gótico (Three.js + WebGL)**: Mirante Exterior sob a Lua Vermelha e a Torre Arcana, Ponte de Acesso, Pátio Carmesim, Biblioteca Arcana, Sala Secreta e Salão do Trono.
-- **Combate em Tempo Real**: Combos de 3 golpes, ataque pesado, corrida, pulo com coyote time, esquiva com i-frames, bloqueio e **Parry** temporizado.
-- **6 Magias Silícicas**: *Enxame*, *Ruptura*, *Escudo*, *Distorção*, *Sobrecarga* e *Reconstrução* com efeitos 3D em pool zero-GC.
-- **Inimigos & Chefe**: *Sentinela de Ferro*, *Tecnomante do Vazio* (ranged kiter), *Cavaleiro Corrompido* (charger) e o chefe multifase **Arconte Malakor**.
-- **Segredos & Montaria**: Descubra a passagem secreta na Biblioteca Arcana para obter a *Lâmina do Éter Ancestral* e o *Selo do Dragão Silícico* (`[V]`).
-- **Super-DJ Adaptativo**: Alterna com crossfade entre faixas de exploração exterior, combate/chefe, síntese gótica synthwave no interior do castelo e interlúdios generativos calmos quando faixas terminam.
-- **Salvamento Duplo + Login Google**: Salvamento local offline em **IndexedDB** e sincronização em nuvem com **Firebase Auth (Google) + Firestore**.
+## Recursos
+- Mundo 3D gótico em Three.js/WebGL.
+- Combate em tempo real, inimigos, chefe e magias.
+- Salvamento local offline com IndexedDB.
+- Login Google e sincronização de saves usando Firebase Authentication e Cloud Firestore.
 
-## Jogar no navegador\n\nO GitHub Actions compila e publica automaticamente o jogo no GitHub Pages a cada atualização da branch `main`. Depois que a primeira execução terminar, acesse: **https://otavio-dias-leite.github.io/siliconage/**.\n\nExecução local:
+## Rodar localmente
 ```bash
-npm install
-npm run dev
-```
-Build de produção:
-```bash
-npm run build
+bun install
+bun run dev
 ```
 
-## Controles (PC & Mobile)
-- **WASD / Setas**: Movimentação (ou Joystick Virtual no Mobile)
-- **Mouse / Arrastar**: Rotação da câmera · **Scroll**: Zoom
-- **Espaço**: Pular · **Shift**: Esquiva / Corrida
-- **Clique Esquerdo / J**: Combo leve · **K**: Ataque Pesado
-- **Clique Direito / L**: Bloqueio & Parry
-- **Q / C / E / R**: Magias Silícicas ativas (trocáveis no Grimório `[I]`)
-- **1 / 2 / 3 / 4**: Itens rápidos
-- **F**: Interagir com NPCs, Baús, Terminais e Monólito Secreto
-- **I**: Inventário & Magia · **J**: Atlas das 6 Regiões & Viagem Rápida · **V**: Montaria Dracônica · **M**: Mudo · **Esc**: Pausa
+## Build
+```bash
+bun run build
+bun run lint
+```
 
-## Empacotamento Android APK (Capacitor) & PC Executável (Electron)
-- **Android APK**: `npm run build && npx cap init "Silicon Age" com.siliconage.rpg --web-dir=dist && npx cap add android && npx cap sync android && npx cap open android`
-- **PC (.exe / .AppImage / .dmg)**: `npm run build && npx electron-builder --win --linux --mac`
+## Vercel
+O projeto usa Vite. Configure o Root Directory como `./`, Build Command como `bun run build` e Output Directory como `dist`. A integração Git do Vercel fará deploy automático a cada push em `main`.
+
+## Firebase
+O app já usa o projeto Firebase definido em `firebase-applet-config.json`. Para sobrescrever a configuração no Vercel, adicione as variáveis `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID` e, se usar um banco nomeado, `VITE_FIREBASE_DATABASE_ID`.
+
+1. Ative Google em Authentication > Sign-in method.
+2. Em Authentication > Settings > Authorized domains, adicione o domínio `*.vercel.app` específico do projeto e seu domínio personalizado.
+3. Publique as regras de `firestore.rules` no banco Firestore correto.
+4. A chave Firebase Web é identificador público do app; nunca coloque service account, private key ou credenciais administrativas em variáveis `VITE_*`.
+
+## GitHub Pages
+O workflow `.github/workflows/pages.yml` também publica o build em `https://otavio-dias-leite.github.io/siliconage/`.
