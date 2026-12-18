@@ -349,6 +349,29 @@ export async function publishWorldPresence(
   const ref = doc(db, 'world_presence', playerId);
   const sessionId = getWorldSessionId();
   try {
+    // While the Firebase project still has the legacy rules, update the legacy
+    // account document directly instead of repeating a denied transaction every heartbeat.
+    if (legacyPresenceMode) {
+      await setDoc(doc(db, 'world_presence', uid), {
+        uid,
+        characterName: data.characterName.trim().slice(0, 24) || 'Viajante',
+        region: data.region,
+        location: data.location,
+        x: Math.max(-590, Math.min(2590, Number(data.x.toFixed(2)))),
+        y: Math.max(-90, Math.min(290, Number(data.y.toFixed(2)))),
+        z: Math.max(-590, Math.min(590, Number(data.z.toFixed(2)))),
+        facingAngle: Math.max(-9.9, Math.min(9.9, Number(data.facingAngle.toFixed(3)))),
+        animState: data.animState,
+        armorId: data.armorId,
+        weaponId: data.weaponId,
+        hairTone: data.hairTone,
+        eyeTone: data.eyeTone,
+        active: true,
+        updatedAt: serverTimestamp(),
+      });
+      legacyPresenceSlotIndex = slotIndex;
+      return;
+    }
     await runTransaction(db, async (transaction) => {
       const existing = await transaction.get(ref);
       if (existing.exists()) {
