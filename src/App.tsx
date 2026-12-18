@@ -313,9 +313,9 @@ export default function App() {
       return;
     }
 
-    const currentSlot = activeSlotRef.current;
-    const myPlayerId = currentSlot ? `${user.uid}_slot_${currentSlot.slotIndex}` : '';
-    const unsubPresence = subscribeWorldPresence(myPlayerId, user.uid, (remotes) => {
+    // Presence identity is per browser session, so this subscription must stay
+    // mounted while the user switches character slots.
+    const unsubPresence = subscribeWorldPresence(user.uid, (remotes) => {
       engineRef.current?.updateRemotePlayers(remotes);
     });
 
@@ -333,9 +333,9 @@ export default function App() {
 
     const interval = window.setInterval(() => {
       if (phaseRef.current !== 'playing' || !engineRef.current) return;
-      const snap = engineRef.current.getCurrentCharacterSnapshot();
       const slot = activeSlotRef.current;
       if (!slot) return;
+      const snap = engineRef.current.getCurrentCharacterSnapshot();
       void publishWorldPresence(user.uid, slot.slotIndex, {
         characterName: snap.characterName,
         region: snap.region,
@@ -349,11 +349,12 @@ export default function App() {
         weaponId: snap.appearance.weaponId,
         hairTone: snap.appearance.hairTone,
         eyeTone: snap.appearance.eyeTone,
-      }).catch(() => {});
+      }).catch((error) => console.error('Could not publish player presence:', error));
     }, 1100);
 
     const onBeforeUnload = () => {
-      if (currentSlot) void clearWorldPresence(user.uid, currentSlot.slotIndex);
+      const slot = activeSlotRef.current;
+      if (slot) void clearWorldPresence(user.uid, slot.slotIndex);
     };
     window.addEventListener('beforeunload', onBeforeUnload);
 
@@ -364,9 +365,10 @@ export default function App() {
       unsubEvents();
       clearInterval(interval);
       window.removeEventListener('beforeunload', onBeforeUnload);
-      if (currentSlot) void clearWorldPresence(user.uid, currentSlot.slotIndex);
+      const slot = activeSlotRef.current;
+      if (slot) void clearWorldPresence(user.uid, slot.slotIndex);
     };
-  }, [user, guestMode, activeSlot?.slotIndex]);
+  }, [user, guestMode]);
 
   const publishJoinArrival = (slot: CharacterSlotData) => {
     if (!user || guestMode) return;
@@ -435,6 +437,13 @@ export default function App() {
   };
 
   const handleContinueCharacter = async (slot: CharacterSlotData) => {
+    const previousSlot = activeSlotRef.current;
+    if (
+      user && !guestMode && previousSlot &&
+      previousSlot.slotIndex !== slot.slotIndex
+    ) {
+      await clearWorldPresence(user.uid, previousSlot.slotIndex);
+    }
     if (user && !guestMode) {
       try {
         await publishWorldPresence(user.uid, slot.slotIndex, {
@@ -462,7 +471,10 @@ export default function App() {
     const nextSlots = [...slots];
     nextSlots[slotIndex] = null;
     setSlots(nextSlots);
-    if (activeSlot?.slotIndex === slotIndex) setActiveSlot(null);
+    if (activeSlot?.slotIndex === slotIndex) {
+      if (user && !guestMode) void clearWorldPresence(user.uid, slotIndex);
+      setActiveSlot(null);
+    }
     if (user && !guestMode) {
       await deleteCharacterSlot(user.uid, slotIndex);
     } else {
@@ -523,6 +535,8 @@ export default function App() {
   };
 
   const handleSignOut = async () => {
+    const slot = activeSlotRef.current;
+    if (user && slot) await clearWorldPresence(user.uid, slot.slotIndex);
     if (user) await signOutAccount().catch(() => {});
     setUser(null);
     setGuestMode(false);
