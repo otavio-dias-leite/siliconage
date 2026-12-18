@@ -1,6 +1,6 @@
 {
-  "name": "",
-  "description": "",
+  "name": "Silicon Age",
+  "description": "Action RPG 3D Pixel Art de Dark Fantasy Gótico onde tecnologia ancestral de silício se tornou magia.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

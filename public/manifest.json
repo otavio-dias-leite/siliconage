@@ -1,0 +1,17 @@
+{
+  "name": "Silicon Age — Action RPG",
+  "short_name": "Silicon Age",
+  "description": "Action RPG 3D Pixel Art de Dark Fantasy Gótico.",
+  "start_url": "/",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#09060e",
+  "theme_color": "#991b2b",
+  "icons": [
+    {
+      "src": "/assets/aistudio/image_3fd5d67a.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

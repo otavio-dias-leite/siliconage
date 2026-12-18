@@ -1,0 +1,169 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private player account profile synchronized with Google Authentication.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "CloudSaveSlot": {
+      "title": "CloudSaveSlot",
+      "description": "Structured RPG save state for Silicon Age stored per user slot.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slotName": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "level": {
+          "type": "number"
+        },
+        "xp": {
+          "type": "number"
+        },
+        "hp": {
+          "type": "number"
+        },
+        "maxHp": {
+          "type": "number"
+        },
+        "mp": {
+          "type": "number"
+        },
+        "maxMp": {
+          "type": "number"
+        },
+        "gold": {
+          "type": "number"
+        },
+        "playTimeSec": {
+          "type": "number"
+        },
+        "posX": {
+          "type": "number"
+        },
+        "posY": {
+          "type": "number"
+        },
+        "posZ": {
+          "type": "number"
+        },
+        "equippedWeapon": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "equippedArmor": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "equippedRelic": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "activeAbilities": {
+          "type": "array"
+        },
+        "unlockedAbilities": {
+          "type": "array"
+        },
+        "inventoryKeys": {
+          "type": "array"
+        },
+        "inventoryCounts": {
+          "type": "array"
+        },
+        "questStage": {
+          "type": "number"
+        },
+        "secretFound": {
+          "type": "boolean"
+        },
+        "bossDefeated": {
+          "type": "boolean"
+        },
+        "dragonUnlocked": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "slotName",
+        "region",
+        "level",
+        "xp",
+        "hp",
+        "maxHp",
+        "mp",
+        "maxMp",
+        "gold",
+        "playTimeSec",
+        "posX",
+        "posY",
+        "posZ",
+        "equippedWeapon",
+        "equippedArmor",
+        "equippedRelic",
+        "activeAbilities",
+        "unlockedAbilities",
+        "inventoryKeys",
+        "inventoryCounts",
+        "questStage",
+        "secretFound",
+        "bossDefeated",
+        "dragonUnlocked",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private player profile keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/saves/{slotId}": {
+      "schema": { "$ref": "#/entities/CloudSaveSlot" },
+      "description": "User-owned Silicon Age cloud save slots."
+    }
+  }
+}

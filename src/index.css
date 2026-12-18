@@ -1,1 +1,93 @@
 @import "tailwindcss";
+
+@layer base {
+  :root {
+    --font-display: 'Cinzel', Georgia, serif;
+    --font-body: 'Crimson Pro', Georgia, serif;
+    --font-mono: 'JetBrains Mono', monospace;
+  }
+
+  html, body, #root {
+    width: 100%;
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    background-color: #09060e;
+    color: #ebe5f5;
+    font-family: var(--font-body);
+    -webkit-tap-highlight-color: transparent;
+    touch-action: none;
+  }
+}
+
+.font-gothic {
+  font-family: var(--font-display);
+}
+
+.font-prose {
+  font-family: var(--font-body);
+}
+
+.font-tabular {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Crisp pixel-art gothic iron framing matching Silicon Age reference HUD */
+.gothic-frame {
+  background: rgba(13, 9, 20, 0.92);
+  border: 2px solid #3c2f4d;
+  box-shadow:
+    inset 0 0 0 1px #191224,
+    0 0 0 1px #06040a,
+    0 6px 20px rgba(0, 0, 0, 0.72);
+}
+
+.gothic-slot {
+  background: rgba(14, 10, 22, 0.94);
+  border: 2px solid #4c3d5e;
+  box-shadow:
+    inset 0 0 0 1px #1e162b,
+    0 0 0 1px #050308,
+    0 3px 10px rgba(0, 0, 0, 0.75);
+}
+
+.gothic-slot-active {
+  border-color: #c92a3e;
+  box-shadow:
+    inset 0 0 10px rgba(201, 42, 62, 0.35),
+    0 0 0 1px #050308,
+    0 0 12px rgba(201, 42, 62, 0.35);
+}
+
+.gothic-slot-cyan {
+  border-color: #18b8d6;
+  box-shadow:
+    inset 0 0 10px rgba(24, 184, 214, 0.3),
+    0 0 0 1px #050308,
+    0 0 12px rgba(24, 184, 214, 0.3);
+}
+
+.hud-text-shadow {
+  text-shadow: 0 2px 4px rgba(0, 0, 0, 0.95), 0 0 2px #000000;
+}
+
+.pixelated {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+/* Scrollbar styling for modals */
+.gothic-scroll::-webkit-scrollbar {
+  width: 6px;
+}
+.gothic-scroll::-webkit-scrollbar-track {
+  background: #0d0914;
+}
+.gothic-scroll::-webkit-scrollbar-thumb {
+  background: #443459;
+}
+.gothic-scroll::-webkit-scrollbar-thumb:hover {
+  background: #8c2233;
+}

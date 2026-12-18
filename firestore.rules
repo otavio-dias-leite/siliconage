@@ -1,0 +1,184 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() >= 1
+        && data.displayName.size() <= 80
+        && data.email is string
+        && data.email.size() >= 3
+        && data.email.size() <= 120
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStringList(list, maxLen) {
+      return list is list
+        && list.size() <= maxLen
+        && (list.size() == 0 || (list[0] is string && list[0].size() <= 64));
+    }
+
+    function isValidNumberList(list, maxLen) {
+      return list is list
+        && list.size() <= maxLen
+        && (list.size() == 0 || (list[0] is number && list[0] >= 0 && list[0] <= 999));
+    }
+
+    function isValidCloudSave(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'slotName', 'region', 'level', 'xp', 'hp', 'maxHp',
+          'mp', 'maxMp', 'gold', 'playTimeSec', 'posX', 'posY', 'posZ',
+          'equippedWeapon', 'equippedArmor', 'equippedRelic',
+          'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
+          'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'slotName', 'region', 'level', 'xp', 'hp', 'maxHp',
+          'mp', 'maxMp', 'gold', 'playTimeSec', 'posX', 'posY', 'posZ',
+          'equippedWeapon', 'equippedArmor', 'equippedRelic',
+          'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
+          'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
+          'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.slotName is string && data.slotName.size() >= 1 && data.slotName.size() <= 64
+        && data.region is string && data.region.size() >= 1 && data.region.size() <= 64
+        && data.level is number && data.level >= 1 && data.level <= 99
+        && data.xp is number && data.xp >= 0 && data.xp <= 9999999
+        && data.hp is number && data.hp >= 0 && data.hp <= 99999
+        && data.maxHp is number && data.maxHp >= 1 && data.maxHp <= 99999
+        && data.mp is number && data.mp >= 0 && data.mp <= 99999
+        && data.maxMp is number && data.maxMp >= 1 && data.maxMp <= 99999
+        && data.gold is number && data.gold >= 0 && data.gold <= 9999999
+        && data.playTimeSec is number && data.playTimeSec >= 0 && data.playTimeSec <= 99999999
+        && data.posX is number && data.posX >= -1000 && data.posX <= 1000
+        && data.posY is number && data.posY >= -200 && data.posY <= 500
+        && data.posZ is number && data.posZ >= -1000 && data.posZ <= 1000
+        && data.equippedWeapon is string && data.equippedWeapon.size() >= 1 && data.equippedWeapon.size() <= 64
+        && data.equippedArmor is string && data.equippedArmor.size() >= 1 && data.equippedArmor.size() <= 64
+        && data.equippedRelic is string && data.equippedRelic.size() <= 64
+        && isValidStringList(data.activeAbilities, 4)
+        && isValidStringList(data.unlockedAbilities, 8)
+        && isValidStringList(data.inventoryKeys, 40)
+        && isValidNumberList(data.inventoryCounts, 40)
+        && data.inventoryKeys.size() == data.inventoryCounts.size()
+        && data.questStage is number && data.questStage >= 0 && data.questStage <= 20
+        && data.secretFound is bool
+        && data.bossDefeated is bool
+        && data.dragonUnlocked is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
+
+      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+
+      match /saves/{slotId} {
+        allow get: if isValidId(userId)
+          && isValidId(slotId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerified()
+          && isValidId(userId)
+          && isValidId(slotId)
+          && isOwner(userId)
+          && isValidCloudSave(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isVerified()
+          && isValidId(userId)
+          && isValidId(slotId)
+          && isOwner(userId)
+          && isValidCloudSave(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'slotName', 'region', 'level', 'xp', 'hp', 'maxHp',
+            'mp', 'maxMp', 'gold', 'playTimeSec', 'posX', 'posY', 'posZ',
+            'equippedWeapon', 'equippedArmor', 'equippedRelic',
+            'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
+            'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerified()
+          && isValidId(userId)
+          && isValidId(slotId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
+    }
+  }
+}
