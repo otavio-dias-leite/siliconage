@@ -5,6 +5,7 @@ import {
   signInWithEmail,
   signInWithGoogle,
   signInAsGuest,
+  sendPasswordReset,
 } from '../game/FirebaseMultiplayer';
 
 interface AuthModalProps {
@@ -26,6 +27,12 @@ function mapFirebaseAuthError(err: unknown): string {
   if (msg.includes('auth/weak-password')) {
     return 'A senha precisa ter pelo menos 6 caracteres.';
   }
+  if (msg.includes('auth/user-not-found')) {
+    return 'Não existe uma conta com este email.';
+  }
+  if (msg.includes('auth/too-many-requests')) {
+    return 'Muitas tentativas. Aguarde alguns minutos e tente novamente.';
+  }
   if (msg.includes('auth/invalid-email')) {
     return 'Digite um endereço de email válido.';
   }
@@ -45,6 +52,7 @@ export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
   const [displayName, setDisplayName] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
   const handleGuest = async () => {
     setBusy(true);
@@ -80,14 +88,36 @@ export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
     }
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       if (mode === 'login') {
         await signInWithEmail(email, password);
       } else {
         await registerWithEmail(email, password, displayName);
+        setNotice('Conta criada. Enviamos um link de verificação para seu email. Verifique sua caixa de entrada e spam.');
       }
     } catch (err) {
       setError(mapFirebaseAuthError(err));
+      setBusy(false);
+    }
+  };
+
+
+  const handlePasswordReset = async () => {
+    if (!email.trim()) {
+      setError('Digite seu email no campo acima para receber o link de redefinição.');
+      setNotice(null);
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await sendPasswordReset(email);
+      setNotice('Se houver uma conta para este email, o Firebase enviará um link para redefinir sua senha.');
+    } catch (err) {
+      setError(mapFirebaseAuthError(err));
+    } finally {
       setBusy(false);
     }
   };
@@ -150,6 +180,7 @@ export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
             onClick={() => {
               setMode('login');
               setError(null);
+              setNotice(null);
             }}
             className={`cursor-pointer flex items-center justify-center gap-1.5 py-2 rounded text-xs font-bold border-2 ${
               mode === 'login'
@@ -231,6 +262,12 @@ export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
             />
           </div>
 
+          {notice && (
+            <div role="status" className="p-2.5 rounded bg-emerald-950/80 border border-emerald-700 text-xs text-emerald-200 font-semibold">
+              {notice}
+            </div>
+          )}
+
           {error && (
             <div
               role="alert"
@@ -238,6 +275,12 @@ export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
             >
               {error}
             </div>
+          )}
+
+          {mode === 'login' && (
+            <button type="button" onClick={handlePasswordReset} disabled={busy} className="w-full text-right text-xs font-semibold text-amber-300 hover:text-amber-200 disabled:opacity-60">
+              Esqueci minha senha
+            </button>
           )}
 
           <button
