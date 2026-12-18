@@ -381,21 +381,20 @@ export async function publishWorldPresence(
     updatedAt: serverTimestamp(),
   };
 
-  await runTransaction(presence.firestore, async (transaction) => {
-    const existing = await transaction.get(ref);
-    if (existing.exists()) {
-      const current = existing.data();
-      const lastSeen = (current.updatedAt as Timestamp | undefined)?.toMillis?.() || 0;
-      if (
-        current.sessionId &&
-        current.sessionId !== sessionId &&
-        Date.now() - lastSeen < 15_000
-      ) {
-        throw new Error('Este personagem já está conectado em outra aba ou dispositivo. Feche a outra sessão antes de entrar.');
-      }
+  try {
+    await runTransaction(presence.firestore, async (transaction) => {
+      // Firestore Security Rules enforce the lease using server time. Do not
+      // compare server timestamps with the browser clock (clock skew is common).
+      await transaction.get(ref);
+      transaction.set(ref, values);
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('Missing or insufficient permissions')) {
+      throw new Error('Este personagem já está conectado em outra aba ou dispositivo, ou as regras multiplayer do Firebase ainda não foram publicadas.');
     }
-    transaction.set(ref, values);
-  });
+    throw error;
+  }
 }
 
 export async function clearWorldPresence(uid: string, slotIndex: number): Promise<void> {
