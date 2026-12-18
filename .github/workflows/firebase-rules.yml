@@ -18,13 +18,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Explain skipped deployment when Firebase credential is not configured
+        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT == '' }}
+        run: echo '::warning::Firestore rules were not deployed because FIREBASE_SERVICE_ACCOUNT is not configured in GitHub Actions.'
       - uses: google-github-actions/auth@v2
+        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
         with:
           credentials_json: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
       - uses: actions/setup-node@v4
+        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
         with:
           node-version: 22
       - name: Install Firebase CLI
+        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
         run: npm install --global firebase-tools
       - name: Deploy Firestore rules
+        if: ${{ secrets.FIREBASE_SERVICE_ACCOUNT != '' }}
         run: firebase deploy --only firestore:rules --project qualified-augury-b3x0l --non-interactive
