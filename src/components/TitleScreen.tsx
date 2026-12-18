@@ -1,96 +1,82 @@
+import { LogOut, Play, Settings } from 'lucide-react';
+
 interface TitleScreenProps {
-  onStart: () => void;
+  onPlay: () => void;
+  onOpenOptions: () => void;
+  onExit: () => void;
+  accountLabel: string | null;
 }
 
-/**
- * Diegetic Live-World Title Screen:
- * Frames the sunlit 2.5D open grass meadow and animated 2D Chibi protagonist on the right,
- * placing a bespoke ink-outlined SVG emblem and clear primary CTA over calm sky negative space on the left.
- */
-export function TitleScreen({ onStart }: TitleScreenProps) {
+export function TitleScreen({
+  onPlay,
+  onOpenOptions,
+  onExit,
+  accountLabel,
+}: TitleScreenProps) {
   return (
-    <div className="fixed inset-0 z-20 pointer-events-none flex flex-col justify-between p-6 sm:p-10 md:p-14">
-      {/* Top quiet brand identifier */}
-      <div className="flex items-center justify-between">
-        <span className="text-xs font-bold tracking-[0.18em] text-[#17151c]/80">
-          SILICON AGE · 2.5D
-        </span>
-        <span className="hidden sm:inline text-xs font-semibold text-[#17151c]/70">
-          Campo Aberto
-        </span>
+    <div
+      className="fixed inset-0 z-20 flex flex-col justify-between p-6 sm:p-10 pointer-events-none select-none"
+      data-testid="title-screen"
+    >
+      {/* Top Bar: Subtle account indicator if signed in */}
+      <div className="flex items-start justify-between">
+        <div className="ink-panel px-3 py-1.5 rounded text-xs tracking-wider uppercase text-amber-200 font-bold">
+          SILICON AGE · 2.5D ONLINE
+        </div>
+        {accountLabel && (
+          <div className="ink-panel px-3 py-1.5 rounded text-xs text-stone-200">
+            Conta: <span className="text-emerald-300 font-bold">{accountLabel}</span>
+          </div>
+        )}
       </div>
 
-      {/* Main Left-Third Title Lockup over open sky & meadow negative space */}
-      <div className="max-w-md flex flex-col items-start gap-6 my-auto">
-        <svg
-          viewBox="0 0 420 128"
-          className="w-[min(360px,84vw)] h-auto overflow-visible"
-          role="img"
-          aria-label="Silicon Age"
-        >
-          {/* Gothic crimson crest accent behind emblem */}
-          <path
-            d="M22 20 L38 6 L54 20 L46 28 L38 112 L30 28 Z"
-            fill="#c42333"
-            stroke="#141118"
-            strokeWidth="4"
-            strokeLinejoin="round"
-          />
-          <path
-            d="M12 42 L38 30 L64 42 L50 50 L38 44 L26 50 Z"
-            fill="#4c5260"
-            stroke="#141118"
-            strokeWidth="3.5"
-            strokeLinejoin="round"
-          />
-          <text
-            x="78"
-            y="60"
-            fill="#fffdf8"
-            stroke="#141118"
-            strokeWidth="9"
-            paintOrder="stroke fill"
-            fontFamily="JetBrains Mono, monospace"
-            fontWeight="800"
-            fontSize="44"
-            letterSpacing="2"
-          >
-            SILICON
-          </text>
-          <text
-            x="78"
-            y="108"
-            fill="#e63946"
-            stroke="#141118"
-            strokeWidth="9"
-            paintOrder="stroke fill"
-            fontFamily="JetBrains Mono, monospace"
-            fontWeight="800"
-            fontSize="44"
-            letterSpacing="8"
-          >
-            AGE
-          </text>
-        </svg>
+      {/* Left-aligned main title & 3 requested primary actions: Jogar, Opções, Sair */}
+      <div className="my-auto max-w-md pointer-events-auto">
+        <h1 className="ink-outline-text text-5xl sm:text-6xl font-extrabold tracking-tight text-white leading-none">
+          SILICON AGE
+        </h1>
+        <p className="mt-3 text-sm sm:text-base font-semibold text-white drop-shadow-[0_2px_2px_rgba(16,14,20,0.85)]">
+          Mundo aberto online em 2.5D · Pradaria, Magma, Vento e Mar Infinito
+        </p>
 
-        <button
-          type="button"
-          data-start="true"
-          onClick={(e) => {
-            e.currentTarget.blur();
-            onStart();
-          }}
-          className="pointer-events-auto ink-cta px-8 py-3.5 text-sm sm:text-base font-extrabold tracking-[0.14em] uppercase text-[#fffdf8] cursor-pointer whitespace-nowrap"
+        <nav
+          aria-label="Menu Principal"
+          className="mt-8 flex flex-col gap-3 w-full max-w-xs"
         >
-          Jogar
-        </button>
+          <button
+            type="button"
+            data-start="true"
+            onClick={onPlay}
+            className="ink-cta cursor-pointer flex items-center justify-center gap-2.5 px-6 py-3.5 rounded text-base font-extrabold tracking-wider uppercase text-white"
+          >
+            <Play className="w-5 h-5 fill-current" />
+            Jogar
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenOptions}
+            className="ink-button cursor-pointer flex items-center justify-center gap-2.5 px-6 py-3 rounded text-sm font-bold tracking-wider uppercase text-stone-100"
+          >
+            <Settings className="w-4 h-4" />
+            Opções
+          </button>
+
+          <button
+            type="button"
+            onClick={onExit}
+            className="ink-button cursor-pointer flex items-center justify-center gap-2.5 px-6 py-3 rounded text-sm font-bold tracking-wider uppercase text-stone-300 hover:text-red-300"
+          >
+            <LogOut className="w-4 h-4" />
+            Sair
+          </button>
+        </nav>
       </div>
 
-      {/* Bottom single-line flat control hint */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs font-semibold text-[#17151c]/85">
-        <span>
-          WASD Mover · Shift Correr · Espaço Pular · E Esquiva · Clique/J Golpe · Arrastar Câmera
-        </span>
+      {/* Clean footer hint */}
+      <div className="flex items-center justify-between text-xs text-white font-semibold drop-shadow-[0_1px_2px_rgba(16,14,20,0.9)]">
+        <span>WASD Mover · Scroll Zoom (1ª / 3ª / Tática) · Clique Trava Mouse</span>
+        <span className="hidden sm:inline">Firebase Multiplayer</span>
       </div>
     </div>
   );

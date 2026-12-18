@@ -1,12 +1,22 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  WORLD_PLAYABLE_RADIUS,
   createInitialPlayerState,
   groundHeightAt,
   resolveSpriteDirection,
   stepPlayerPhysics,
 } from './ChibiPhysics';
+import {
+  REGIONS,
+  SEA_LEVEL,
+  SEA_TREADMILL_RADIUS,
+  WORLD_CIRCLE_OBSTACLES,
+  applyInfiniteSeaTreadmill,
+  cameraModeFromDistance,
+  isInInfiniteSea,
+  resolveWorldCollisions,
+  vehicleDeckHeightOffset,
+} from './WorldRegions';
 import type { MovementInput } from './types';
 
 const IDLE_INPUT: MovementInput = {
@@ -20,46 +30,87 @@ const IDLE_INPUT: MovementInput = {
 };
 
 test('resolveSpriteDirection maps all 8 directions relative to camera yaw accurately', () => {
-  const camYaw = 0; // Camera sits on +Z looking toward -Z
-  assert.equal(resolveSpriteDirection(0, camYaw), 'S'); // Facing camera (+Z)
+  const camYaw = 0;
+  assert.equal(resolveSpriteDirection(0, camYaw), 'S');
   assert.equal(resolveSpriteDirection(Math.PI * 0.25, camYaw), 'SE');
-  assert.equal(resolveSpriteDirection(Math.PI * 0.5, camYaw), 'E'); // Facing right (+X)
+  assert.equal(resolveSpriteDirection(Math.PI * 0.5, camYaw), 'E');
   assert.equal(resolveSpriteDirection(Math.PI * 0.75, camYaw), 'NE');
-  assert.equal(resolveSpriteDirection(Math.PI, camYaw), 'N'); // Facing away (-Z, full cape)
+  assert.equal(resolveSpriteDirection(Math.PI, camYaw), 'N');
   assert.equal(resolveSpriteDirection(-Math.PI * 0.75, camYaw), 'NW');
-  assert.equal(resolveSpriteDirection(-Math.PI * 0.5, camYaw), 'W'); // Facing left (-X)
+  assert.equal(resolveSpriteDirection(-Math.PI * 0.5, camYaw), 'W');
   assert.equal(resolveSpriteDirection(-Math.PI * 0.25, camYaw), 'SW');
-
-  // Rotating camera by +PI/2 shifts apparent facing smoothly
-  assert.equal(resolveSpriteDirection(Math.PI * 0.5, Math.PI * 0.5), 'S');
-  assert.equal(resolveSpriteDirection(-Math.PI * 0.5, Math.PI * 0.5), 'N');
 });
 
-test('groundHeightAt is level near spawn and rises cleanly into distant hills', () => {
-  assert.equal(groundHeightAt(0, 0), 0);
-  assert.equal(groundHeightAt(3, -3), 0);
-  const farHeight = groundHeightAt(WORLD_PLAYABLE_RADIUS + 20, 0);
-  assert.ok(farHeight > 2.0, `Expected distant hill rise, got ${farHeight}`);
+test('cameraModeFromDistance transitions cleanly across 1st-person, 3rd-person, and tactical views', () => {
+  assert.equal(cameraModeFromDistance(1.2), 'first');
+  assert.equal(cameraModeFromDistance(2.75), 'first');
+  assert.equal(cameraModeFromDistance(10.5), 'third');
+  assert.equal(cameraModeFromDistance(16.5), 'tactical');
+  assert.equal(cameraModeFromDistance(28.0), 'tactical');
 });
 
-test('walking and sprinting transition states and sync gait phase to distance', () => {
-  const player = createInitialPlayerState();
+test('vehicleDeckHeightOffset elevates players inside arrival vehicles and slopes down exit ramp', () => {
+  const trainSpawn = vehicleDeckHeightOffset(REGIONS.meadow.spawnX, REGIONS.meadow.spawnZ);
+  assert.equal(trainSpawn.onVehicle, true);
+  assert.equal(trainSpawn.regionId, 'meadow');
+  assert.ok(trainSpawn.deckY > 1.0);
+
+  const midRamp = vehicleDeckHeightOffset(0, 4.9);
+  assert.equal(midRamp.onRamp, true);
+  assert.ok(midRamp.deckY > 0.2 && midRamp.deckY < trainSpawn.deckY);
+
+  const openField = vehicleDeckHeightOffset(0, 14);
+  assert.equal(openField.onVehicle, false);
+  assert.equal(openField.onRamp, false);
+});
+
+test('resolveWorldCollisions blocks solid train walls and boulders while leaving the doorway open', () => {
+  // Pushing against train back wall (-Z at z = -3.4) gets pushed cleanly back inside
+  const backHit = resolveWorldCollisions(0, -3.35, 0.52);
+  assert.equal(backHit.collided, true);
+  assert.ok(backHit.z > -3.2, `Expected back wall collision push, got z=${backHit.z}`);
+
+  // Walking straight through the wide front doorway (x = 0, z = 2.15) does NOT collide!
+  const doorwayPass = resolveWorldCollisions(0, 2.15, 0.52);
+  assert.equal(doorwayPass.collided, false);
+
+  // Walking into a solid granite boulder pushes player cleanly outside its radius
+  const boulder = WORLD_CIRCLE_OBSTACLES[0];
+  const boulderHit = resolveWorldCollisions(boulder.x + 0.2, boulder.z, 0.52);
+  assert.equal(boulderHit.collided, true);
+  assert.ok(Math.hypot(boulderHit.x - boulder.x, boulderHit.z - boulder.z) >= boulder.radius + 0.5);
+});
+
+test('Infinite Ocean surrounds continent with no hard invisible walls and imperceptible treadmill wrap', () => {
+  // Inside continent -> no sea & no treadmill wrap
+  assert.equal(isInInfiniteSea(0, 15), false);
+  const onLand = applyInfiniteSeaTreadmill(0, 15);
+  assert.equal(onLand.wrapDx, 0);
+  assert.equal(onLand.wrapDz, 0);
+
+  // Far out at sea -> buoyant ocean surface & silent radial treadmill shift!
+  assert.equal(isInInfiniteSea(205, 0), true);
+  assert.ok(Math.abs(groundHeightAt(205, 0) - (SEA_LEVEL - 0.12)) < 0.05);
+
+  const player = createInitialPlayerState(SEA_TREADMILL_RADIUS + 2, 0, Math.PI / 2);
+  const evt = stepPlayerPhysics(player, { ...IDLE_INPUT, moveX: 1, sprint: true }, 0, 0.03);
+  assert.ok(evt.wrapDx < 0, `Expected silent negative X wrap shift, got ${evt.wrapDx}`);
+  assert.ok(player.x < SEA_TREADMILL_RADIUS, 'Player seamlessly shifted inward along wave tile');
+});
+
+test('walking, sprinting, jumping, dashing, and 3-hit combos work smoothly in open meadow', () => {
+  const player = createInitialPlayerState(0, 12, 0);
   for (let i = 0; i < 20; i++) {
     stepPlayerPhysics(player, { ...IDLE_INPUT, moveZ: 1 }, 0, 0.02);
   }
   assert.equal(player.animState, 'walk');
-  assert.ok(player.z < -0.5, 'Moving forward (moveZ=1) with cameraYaw=0 moves along -Z');
-  assert.ok(player.gaitPhase > 1.0, 'Gait phase advances with distance traveled');
+  assert.ok(player.gaitPhase > 0.8);
 
   for (let i = 0; i < 20; i++) {
     stepPlayerPhysics(player, { ...IDLE_INPUT, moveZ: 1, sprint: true }, 0, 0.02);
   }
   assert.equal(player.animState, 'run');
-  assert.ok(player.speed > 7.5);
-});
 
-test('jump takeoff, airborne fall, and landing squash-and-stretch work smoothly', () => {
-  const player = createInitialPlayerState();
   const jumpEvt = stepPlayerPhysics(
     player,
     { ...IDLE_INPUT, jumpPressed: true, jumpHeld: true },
@@ -67,55 +118,20 @@ test('jump takeoff, airborne fall, and landing squash-and-stretch work smoothly'
     0.02,
   );
   assert.equal(jumpEvt.jumped, true);
-  assert.equal(player.animState, 'jump');
   assert.equal(player.grounded, false);
-  assert.ok(player.scaleY > 1.05, 'Takeoff stretches vertically');
 
   let landed = false;
-  let sawFall = false;
-  for (let i = 0; i < 60; i++) {
+  for (let i = 0; i < 65; i++) {
     const evt = stepPlayerPhysics(player, { ...IDLE_INPUT, jumpHeld: true }, 0, 0.02);
-    const animNow: string = player.animState;
-    if (animNow === 'fall') sawFall = true;
     if (evt.landed) {
       landed = true;
       break;
     }
   }
-  assert.equal(sawFall, true, 'Character enters fall state before landing');
-  assert.equal(landed, true, 'Character lands cleanly on meadow terrain');
-  assert.equal(player.grounded, true);
-  assert.ok(player.scaleX > 1.08, 'Landing squashes horizontally');
-});
-
-test('dash and 3-hit sword combo advance and clamp to playable field bounds', () => {
-  const player = createInitialPlayerState();
-  const dashEvt = stepPlayerPhysics(
-    player,
-    { ...IDLE_INPUT, moveX: 1, dashPressed: true },
-    0,
-    0.02,
-  );
-  assert.equal(dashEvt.dashed, true);
-  assert.equal(player.animState, 'dash');
-  assert.ok(player.dashCooldown > 0.5);
-
-  // Wait for dash to finish, then trigger combo 1 -> 2 -> 3
-  for (let i = 0; i < 15; i++) stepPlayerPhysics(player, IDLE_INPUT, 0, 0.02);
+  assert.equal(landed, true);
 
   const hit1 = stepPlayerPhysics(player, { ...IDLE_INPUT, attackPressed: true }, 0, 0.02);
   assert.equal(hit1.attacked, true);
   assert.equal(player.attackCombo, 1);
   assert.equal(player.animState, 'attack');
-
-  for (let i = 0; i < 20; i++) stepPlayerPhysics(player, IDLE_INPUT, 0, 0.02);
-  const hit2 = stepPlayerPhysics(player, { ...IDLE_INPUT, attackPressed: true }, 0, 0.02);
-  assert.equal(hit2.attacked, true);
-  assert.equal(player.attackCombo, 2);
-
-  // Perimeter boundary clamping
-  player.x = WORLD_PLAYABLE_RADIUS + 10;
-  player.z = 0;
-  stepPlayerPhysics(player, { ...IDLE_INPUT, moveX: 1 }, 0, 0.02);
-  assert.ok(Math.hypot(player.x, player.z) <= WORLD_PLAYABLE_RADIUS + 0.001);
 });

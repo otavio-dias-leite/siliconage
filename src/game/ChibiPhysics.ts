@@ -1,133 +1,114 @@
-import type {
-  ChibiAnimState,
-  MovementInput,
-  PlayerState,
-  SpriteDirection,
-  StepEvents,
-} from './types';
+import type { MovementInput, PhysicsStepEvents, PlayerState, SpriteDirection } from './types';
+import {
+  applyInfiniteSeaTreadmill,
+  groundHeightAt as worldGroundHeightAt,
+  resolveWorldCollisions,
+} from './WorldRegions';
 
-export const WORLD_PLAYABLE_RADIUS = 56;
-export const WALK_SPEED = 5.4;
-export const RUN_SPEED = 8.8;
-export const DASH_SPEED = 17.5;
-export const DASH_DURATION = 0.2;
-export const DASH_COOLDOWN = 0.72;
+export const WALK_SPEED = 6.2;
+export const RUN_SPEED = 10.6;
+export const DASH_SPEED = 18.5;
+export const DASH_DURATION = 0.22;
+export const DASH_COOLDOWN = 0.85;
 export const GRAVITY = 28.0;
-export const JUMP_VELOCITY = 10.6;
-export const COYOTE_TIME = 0.11;
-export const JUMP_BUFFER_TIME = 0.12;
-export const LAND_RECOVERY_TIME = 0.14;
-export const ATTACK_DURATION = 0.34;
-export const ATTACK_COMBO_WINDOW = 0.65;
+export const JUMP_VELOCITY = 10.8;
+export const COYOTE_TIME = 0.12;
+export const JUMP_BUFFER_TIME = 0.14;
 
-const DIRECTIONS_CW: SpriteDirection[] = ['S', 'SE', 'E', 'NE', 'N', 'NW', 'W', 'SW'];
-
-/**
- * Smooth, deterministic, gently undulating meadow terrain height function.
- * Completely flat & welcoming near spawn (0, 0), rolling gently into grassy hills farther out.
- */
+/** Re-export deterministic terrain + vehicle deck + ocean height for physics & tests */
 export function groundHeightAt(x: number, z: number): number {
-  const distSq = x * x + z * z;
-  // Soft flat clearing of radius ~10m around spawn so the character stands crisp and level
-  const clearingBlend = Math.min(1, Math.max(0, (Math.sqrt(distSq) - 7.5) / 14));
-  const smoothClearing = clearingBlend * clearingBlend * (3 - 2 * clearingBlend);
-
-  const gentleRolls =
-    Math.sin(x * 0.055) * Math.cos(z * 0.05) * 1.15 +
-    Math.sin((x + z) * 0.032 + 1.1) * 0.75 +
-    Math.cos(x * 0.095 - z * 0.08) * 0.28;
-
-  // Distant perimeter rim rises gently into rolling hills beyond the playable field
-  const dist = Math.sqrt(distSq);
-  const rimT = Math.max(0, (dist - (WORLD_PLAYABLE_RADIUS - 4)) / 28);
-  const perimeterHills = rimT * rimT * (4.8 + Math.sin(Math.atan2(z, x) * 5) * 2.1);
-
-  return gentleRolls * smoothClearing + perimeterHills;
+  return worldGroundHeightAt(x, z);
 }
 
 /**
- * Computes which of the 8 illustrated 2D chibi directions to display
- * based on the character's world-space facing angle and the camera's azimuth.
- *
- * Convention:
- * - facingAngle = atan2(dx, dz): 0 = +Z, +PI/2 = +X, PI = -Z, -PI/2 = -X
- * - cameraYaw = atan2(camX - targetX, camZ - targetZ): direction FROM player TOWARD camera.
- *   When facingAngle === cameraYaw, the character faces directly toward the camera -> 'S' (Front)!
+ * Resolves the 8-direction 2D chibi sprite orientation (`S, SE, E, NE, N, NW, W, SW`)
+ * relative to the current 3D camera yaw angle so turning the camera smoothly reveals
+ * the front, 3/4, profile, and back (cape emblem) views!
  */
 export function resolveSpriteDirection(
   facingAngle: number,
   cameraYaw: number,
 ): SpriteDirection {
-  // Relative angle: 0 means facing camera ('S'), +PI/2 means facing camera-right ('E'), PI means facing away ('N')
-  let rel = facingAngle - cameraYaw;
-  while (rel < 0) rel += Math.PI * 2;
-  while (rel >= Math.PI * 2) rel -= Math.PI * 2;
-
-  const sector = Math.round(rel / (Math.PI / 4)) % 8;
-  return DIRECTIONS_CW[sector];
+  const rel = normalizeAngle(facingAngle - cameraYaw);
+  const sector = Math.round(rel / (Math.PI / 4));
+  const wrapped = ((sector % 8) + 8) % 8;
+  const map: SpriteDirection[] = ['S', 'SE', 'E', 'NE', 'N', 'NW', 'W', 'SW'];
+  return map[wrapped];
 }
 
-export function createInitialPlayerState(): PlayerState {
-  const y = groundHeightAt(0, 0);
+export function normalizeAngle(angle: number): number {
+  let a = angle;
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+export function createInitialPlayerState(spawnX = 0, spawnZ = -1.2, facingAngle = 0): PlayerState {
+  const y = groundHeightAt(spawnX, spawnZ);
   return {
-    x: 0,
+    x: spawnX,
     y,
-    z: 0,
+    z: spawnZ,
     vx: 0,
     vy: 0,
     vz: 0,
-    facingAngle: 0, // facing +Z directly toward the initial camera (front chibi showcase!)
+    facingAngle,
     grounded: true,
     coyoteTimer: COYOTE_TIME,
     jumpBufferTimer: 0,
-    landTimer: 0,
     dashTimer: 0,
     dashCooldown: 0,
     dashDirX: 0,
     dashDirZ: 1,
     attackTimer: 0,
-    attackDuration: ATTACK_DURATION,
+    attackDuration: 0.34,
     attackCombo: 0,
-    attackComboResetTimer: 0,
-    attackBufferTimer: 0,
+    comboResetTimer: 0,
+    landTimer: 0,
+    animState: 'idle',
     gaitPhase: 0,
     animTime: 0,
     scaleX: 1,
     scaleY: 1,
-    speed: 0,
-    animState: 'idle',
+    stepDistAccum: 0,
   };
 }
 
 /**
- * Steps player kinematics, jump buffering, coyote time, dash, 3-hit sword combo,
- * squash-and-stretch springs, and distance-synced gait phase in pure deterministic math.
+ * Pure deterministic 2.5D character kinematics, solid world collision resolution,
+ * and imperceptible infinite-ocean treadmill step (zero hard invisible walls!).
  */
 export function stepPlayerPhysics(
   state: PlayerState,
   input: MovementInput,
   cameraYaw: number,
   rawDt: number,
-): StepEvents {
+): PhysicsStepEvents {
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
-  const events: StepEvents = {
+  const events: PhysicsStepEvents = {
+    footstep: false,
     jumped: false,
     landed: false,
     dashed: false,
     attacked: false,
-    footstep: false,
+    wrapDx: 0,
+    wrapDz: 0,
   };
 
   state.animTime += dt;
   state.dashCooldown = Math.max(0, state.dashCooldown - dt);
   state.landTimer = Math.max(0, state.landTimer - dt);
-  state.attackComboResetTimer = Math.max(0, state.attackComboResetTimer - dt);
 
-  if (input.jumpPressed) state.jumpBufferTimer = JUMP_BUFFER_TIME;
-  else state.jumpBufferTimer = Math.max(0, state.jumpBufferTimer - dt);
+  if (state.comboResetTimer > 0) {
+    state.comboResetTimer = Math.max(0, state.comboResetTimer - dt);
+    if (state.comboResetTimer === 0) state.attackCombo = 0;
+  }
 
-  if (input.attackPressed) state.attackBufferTimer = 0.14;
-  else state.attackBufferTimer = Math.max(0, state.attackBufferTimer - dt);
+  if (input.jumpPressed) {
+    state.jumpBufferTimer = JUMP_BUFFER_TIME;
+  } else {
+    state.jumpBufferTimer = Math.max(0, state.jumpBufferTimer - dt);
+  }
 
   if (state.grounded) {
     state.coyoteTimer = COYOTE_TIME;
@@ -135,59 +116,50 @@ export function stepPlayerPhysics(
     state.coyoteTimer = Math.max(0, state.coyoteTimer - dt);
   }
 
-  // Convert screen-relative movement input into world-space XZ using cameraYaw
-  // Camera is located along (+sin(yaw), +cos(yaw)) from player, so:
-  // Screen-right = (+cos(yaw), -sin(yaw))
-  // Screen-up (away from camera) = (-sin(yaw), -cos(yaw))
+  // Camera-relative horizontal wish direction
+  const inputLen = Math.hypot(input.moveX, input.moveZ);
+  const normX = inputLen > 0.05 ? input.moveX / Math.max(1, inputLen) : 0;
+  const normZ = inputLen > 0.05 ? input.moveZ / Math.max(1, inputLen) : 0;
+
   const sinY = Math.sin(cameraYaw);
   const cosY = Math.cos(cameraYaw);
-  let wishX = input.moveX * cosY - input.moveZ * sinY;
-  let wishZ = -input.moveX * sinY - input.moveZ * cosY;
-  const wishMag = Math.hypot(wishX, wishZ);
-  if (wishMag > 0.001) {
-    const clamped = Math.min(1, wishMag);
-    wishX = (wishX / wishMag) * clamped;
-    wishZ = (wishZ / wishMag) * clamped;
+  const wishX = normX * cosY - normZ * sinY;
+  const wishZ = -normX * sinY - normZ * cosY;
+  const wishLen = Math.hypot(wishX, wishZ);
+
+  // Trigger 3-hit sword combo
+  if (input.attackPressed && state.attackTimer <= 0.04 && state.dashTimer <= 0) {
+    state.attackCombo = (state.attackCombo % 3) + 1;
+    state.attackDuration = state.attackCombo === 3 ? 0.42 : 0.32;
+    state.attackTimer = state.attackDuration;
+    state.comboResetTimer = 1.05;
+    state.scaleX = 1.1;
+    state.scaleY = 0.92;
+    events.attacked = true;
+    const lunge = state.attackCombo === 3 ? 6.2 : 3.8;
+    state.vx = Math.sin(state.facingAngle) * lunge;
+    state.vz = Math.cos(state.facingAngle) * lunge;
   }
 
-  // Trigger Dash (cancels end of attack, works grounded or mid-air)
+  // Trigger crisp dash burst
   if (input.dashPressed && state.dashCooldown <= 0 && state.dashTimer <= 0) {
     state.dashTimer = DASH_DURATION;
     state.dashCooldown = DASH_COOLDOWN;
     state.attackTimer = 0;
-    if (wishMag > 0.1) {
-      state.dashDirX = wishX / Math.min(1, wishMag);
-      state.dashDirZ = wishZ / Math.min(1, wishMag);
+    if (wishLen > 0.1) {
+      state.dashDirX = wishX / wishLen;
+      state.dashDirZ = wishZ / wishLen;
       state.facingAngle = Math.atan2(state.dashDirX, state.dashDirZ);
     } else {
       state.dashDirX = Math.sin(state.facingAngle);
       state.dashDirZ = Math.cos(state.facingAngle);
     }
-    state.scaleX = 1.24;
-    state.scaleY = 0.82;
+    state.scaleX = 1.18;
+    state.scaleY = 0.84;
     events.dashed = true;
   }
 
-  // Trigger 3-Hit Sword Attack Combo
-  if (state.attackBufferTimer > 0 && state.attackTimer <= 0.04 && state.dashTimer <= 0) {
-    state.attackBufferTimer = 0;
-    state.attackCombo = state.attackComboResetTimer > 0 ? (state.attackCombo % 3) + 1 : 1;
-    state.attackDuration = state.attackCombo === 3 ? 0.4 : ATTACK_DURATION;
-    state.attackTimer = state.attackDuration;
-    state.attackComboResetTimer = ATTACK_COMBO_WINDOW + state.attackDuration;
-    if (wishMag > 0.1) {
-      state.facingAngle = Math.atan2(wishX, wishZ);
-    }
-    // Crisp forward lunge impulse during slash
-    const lunge = state.attackCombo === 3 ? 5.6 : 3.2;
-    state.vx = Math.sin(state.facingAngle) * lunge;
-    state.vz = Math.cos(state.facingAngle) * lunge;
-    state.scaleX = 1.14;
-    state.scaleY = 0.9;
-    events.attacked = true;
-  }
-
-  // Horizontal velocity update
+  // Horizontal velocity integration
   if (state.dashTimer > 0) {
     state.dashTimer = Math.max(0, state.dashTimer - dt);
     state.vx = state.dashDirX * DASH_SPEED;
@@ -201,77 +173,67 @@ export function stepPlayerPhysics(
     const targetSpeed = input.sprint ? RUN_SPEED : WALK_SPEED;
     const targetVx = wishX * targetSpeed;
     const targetVz = wishZ * targetSpeed;
-    const accel = state.grounded ? 16 : 8.5;
-    const blend = 1 - Math.exp(-accel * dt);
-    state.vx += (targetVx - state.vx) * blend;
-    state.vz += (targetVz - state.vz) * blend;
+    const accelRate = wishLen > 0.05 ? (state.grounded ? 16 : 9) : state.grounded ? 18 : 4;
+    const alpha = 1 - Math.exp(-accelRate * dt);
+    state.vx += (targetVx - state.vx) * alpha;
+    state.vz += (targetVz - state.vz) * alpha;
 
-    if (wishMag > 0.1) {
-      state.facingAngle = Math.atan2(wishX, wishZ);
+    if (wishLen > 0.08) {
+      const desiredAngle = Math.atan2(wishX, wishZ);
+      const diff = normalizeAngle(desiredAngle - state.facingAngle);
+      state.facingAngle = normalizeAngle(state.facingAngle + diff * Math.min(1, dt * 16));
     }
   }
 
-  // Jump with coyote time & input buffering
-  if (state.jumpBufferTimer > 0 && state.coyoteTimer > 0 && state.dashTimer <= 0) {
+  // Coyote-time + jump-buffer takeoff
+  if (state.jumpBufferTimer > 0 && state.coyoteTimer > 0) {
     state.vy = JUMP_VELOCITY;
     state.grounded = false;
     state.coyoteTimer = 0;
     state.jumpBufferTimer = 0;
     state.attackTimer = 0;
     state.scaleX = 0.84;
-    state.scaleY = 1.2;
+    state.scaleY = 1.22;
     events.jumped = true;
   }
 
-  // Variable jump height cut on early release
-  if (!input.jumpHeld && state.vy > 3.5) {
-    state.vy *= Math.pow(0.45, dt * 12);
+  if (!input.jumpHeld && state.vy > 4.2) {
+    state.vy *= Math.exp(-8 * dt);
   }
 
-  // Gravity (reduced slightly during dash for crisp horizontal air-dash feel)
-  if (state.dashTimer > 0) {
-    state.vy = Math.max(state.vy, 0) * Math.exp(-12 * dt);
-  } else {
-    state.vy -= GRAVITY * dt;
-  }
+  state.vy -= GRAVITY * dt;
 
-  // Integrate XZ & clamp softly to natural open meadow perimeter
-  state.x += state.vx * dt;
-  state.z += state.vz * dt;
+  const prevX = state.x;
+  const prevZ = state.z;
+  const candidateX = state.x + state.vx * dt;
+  const candidateZ = state.z + state.vz * dt;
 
-  const dist = Math.hypot(state.x, state.z);
-  if (dist > WORLD_PLAYABLE_RADIUS) {
-    const scale = WORLD_PLAYABLE_RADIUS / dist;
-    state.x *= scale;
-    state.z *= scale;
-    // Cancel outward radial velocity component cleanly
-    const nx = state.x / WORLD_PLAYABLE_RADIUS;
-    const nz = state.z / WORLD_PLAYABLE_RADIUS;
-    const outward = state.vx * nx + state.vz * nz;
-    if (outward > 0) {
-      state.vx -= nx * outward;
-      state.vz -= nz * outward;
-    }
-  }
+  // 1. Solid object & vehicle wall collisions (smooth sliding, zero clipping!)
+  const resolved = resolveWorldCollisions(candidateX, candidateZ);
+  const horizMoved = Math.hypot(resolved.x - prevX, resolved.z - prevZ);
 
-  // Integrate Y & snap to undulating terrain height
-  const groundY = groundHeightAt(state.x, state.z);
-  const wasGrounded = state.grounded;
+  // 2. Imperceptible Infinite Ocean treadmill wrap (no world-edge invisible walls!)
+  const wrapped = applyInfiniteSeaTreadmill(resolved.x, resolved.z);
+  state.x = wrapped.x;
+  state.z = wrapped.z;
+  events.wrapDx = wrapped.wrapDx;
+  events.wrapDz = wrapped.wrapDz;
+
   state.y += state.vy * dt;
 
+  const groundY = groundHeightAt(state.x, state.z);
+  const wasGrounded = state.grounded;
   if (state.y <= groundY) {
-    const impactSpeed = -state.vy;
     state.y = groundY;
-    state.vy = 0;
-    state.grounded = true;
-    if (!wasGrounded && impactSpeed > 3.0) {
-      state.landTimer = LAND_RECOVERY_TIME;
-      state.scaleX = 1.22;
-      state.scaleY = 0.78;
+    if (!wasGrounded && state.vy < -3.5) {
+      state.landTimer = 0.14;
+      state.scaleX = 1.18;
+      state.scaleY = 0.84;
       events.landed = true;
     }
-  } else if (wasGrounded && state.y - groundY <= 0.25 && state.vy <= 0) {
-    // Stick smoothly to downhill grassy slopes without false falling frames
+    state.vy = 0;
+    state.grounded = true;
+  } else if (wasGrounded && state.y - groundY < 0.45 && state.vy <= 0) {
     state.y = groundY;
     state.vy = 0;
     state.grounded = true;
@@ -279,39 +241,38 @@ export function stepPlayerPhysics(
     state.grounded = false;
   }
 
-  // Distance-synced gait phase (never skates when decelerating!)
-  state.speed = Math.hypot(state.vx, state.vz);
-  if (state.grounded && state.speed > 0.35 && state.dashTimer <= 0 && state.attackTimer <= 0) {
-    const prevSteps = Math.floor(state.gaitPhase / Math.PI);
-    const strideFreq = state.speed > 6.6 ? 1.85 : 2.1;
-    state.gaitPhase += state.speed * strideFreq * dt;
-    const nextSteps = Math.floor(state.gaitPhase / Math.PI);
-    if (nextSteps > prevSteps) {
+  const horizSpeed = Math.hypot(state.vx, state.vz);
+  if (state.grounded && horizSpeed > 0.35 && state.dashTimer <= 0 && state.attackTimer <= 0) {
+    state.gaitPhase = (state.gaitPhase + horizMoved * 2.55) % (Math.PI * 2);
+    state.stepDistAccum += horizMoved;
+    const stepSpacing = input.sprint ? 2.45 : 2.1;
+    if (state.stepDistAccum >= stepSpacing) {
+      state.stepDistAccum -= stepSpacing;
       events.footstep = true;
     }
+  } else if (state.grounded && horizSpeed <= 0.35) {
+    state.stepDistAccum = 0;
   }
 
-  // Exponentially damp squash & stretch back to (1, 1)
-  const springBlend = 1 - Math.exp(-15 * dt);
-  state.scaleX += (1 - state.scaleX) * springBlend;
-  state.scaleY += (1 - state.scaleY) * springBlend;
+  const springAlpha = 1 - Math.exp(-14 * dt);
+  state.scaleX += (1 - state.scaleX) * springAlpha;
+  state.scaleY += (1 - state.scaleY) * springAlpha;
 
-  // Determine 2D animation state cleanly
-  let nextAnim: ChibiAnimState = 'idle';
   if (state.dashTimer > 0) {
-    nextAnim = 'dash';
+    state.animState = 'dash';
   } else if (state.attackTimer > 0) {
-    nextAnim = 'attack';
+    state.animState = 'attack';
   } else if (!state.grounded) {
-    nextAnim = state.vy >= 0 ? 'jump' : 'fall';
-  } else if (state.landTimer > 0 && state.speed < 2.2) {
-    nextAnim = 'land';
-  } else if (state.speed > 6.6) {
-    nextAnim = 'run';
-  } else if (state.speed > 0.45) {
-    nextAnim = 'walk';
+    state.animState = state.vy > 0.5 ? 'jump' : 'fall';
+  } else if (state.landTimer > 0) {
+    state.animState = 'land';
+  } else if (horizSpeed > 7.4) {
+    state.animState = 'run';
+  } else if (horizSpeed > 0.55) {
+    state.animState = 'walk';
+  } else {
+    state.animState = 'idle';
   }
-  state.animState = nextAnim;
 
   return events;
 }

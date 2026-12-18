@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Private player account profile synchronized with Google Authentication.",
+      "description": "Private player account profile synchronized with Google or Email/Password Authentication.",
       "type": "object",
       "properties": {
         "uid": {
@@ -29,9 +29,178 @@
       },
       "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
     },
+    "CharacterSlot": {
+      "title": "CharacterSlot",
+      "description": "Account-bound 2.5D Chibi character slot with appearance, layered gear, region, and progression.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "slotIndex": {
+          "type": "number"
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "hairTone": {
+          "type": "string",
+          "maxLength": 16,
+          "enum": ["obsidian", "ash", "crimson", "ivory"]
+        },
+        "eyeTone": {
+          "type": "string",
+          "maxLength": 16,
+          "enum": ["crimson", "cyan", "amber", "emerald"]
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 24,
+          "enum": ["meadow", "magma", "mountains", "beach"]
+        },
+        "armorId": {
+          "type": "string",
+          "maxLength": 24,
+          "enum": ["none", "gothic_plate"]
+        },
+        "weaponId": {
+          "type": "string",
+          "maxLength": 24,
+          "enum": ["none", "gothic_sword", "silicon_blade"]
+        },
+        "level": {
+          "type": "number"
+        },
+        "xp": {
+          "type": "number"
+        },
+        "slimesDefeated": {
+          "type": "number"
+        },
+        "posX": {
+          "type": "number"
+        },
+        "posY": {
+          "type": "number"
+        },
+        "posZ": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "slotIndex",
+        "name",
+        "hairTone",
+        "eyeTone",
+        "region",
+        "armorId",
+        "weaponId",
+        "level",
+        "xp",
+        "slimesDefeated",
+        "posX",
+        "posY",
+        "posZ",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorldPresence": {
+      "title": "WorldPresence",
+      "description": "Non-PII real-time multiplayer presence document allowing all online players to see each other in the same world.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "characterName": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "region": {
+          "type": "string",
+          "maxLength": 24,
+          "enum": ["meadow", "magma", "mountains", "beach"]
+        },
+        "x": {
+          "type": "number"
+        },
+        "y": {
+          "type": "number"
+        },
+        "z": {
+          "type": "number"
+        },
+        "facingAngle": {
+          "type": "number"
+        },
+        "animState": {
+          "type": "string",
+          "maxLength": 16,
+          "enum": ["idle", "walk", "run", "jump", "fall", "land", "dash", "attack"]
+        },
+        "armorId": {
+          "type": "string",
+          "maxLength": 24,
+          "enum": ["none", "gothic_plate"]
+        },
+        "weaponId": {
+          "type": "string",
+          "maxLength": 24,
+          "enum": ["none", "gothic_sword", "silicon_blade"]
+        },
+        "hairTone": {
+          "type": "string",
+          "maxLength": 16,
+          "enum": ["obsidian", "ash", "crimson", "ivory"]
+        },
+        "eyeTone": {
+          "type": "string",
+          "maxLength": 16,
+          "enum": ["crimson", "cyan", "amber", "emerald"]
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "characterName",
+        "region",
+        "x",
+        "y",
+        "z",
+        "facingAngle",
+        "animState",
+        "armorId",
+        "weaponId",
+        "hairTone",
+        "eyeTone",
+        "active",
+        "updatedAt"
+      ]
+    },
     "CloudSaveSlot": {
       "title": "CloudSaveSlot",
-      "description": "Structured RPG save state for Silicon Age stored per user slot.",
+      "description": "Legacy RPG cloud save slot retained for backwards compatibility.",
       "type": "object",
       "properties": {
         "ownerId": {
@@ -47,123 +216,56 @@
           "type": "string",
           "maxLength": 64
         },
-        "level": {
-          "type": "number"
-        },
-        "xp": {
-          "type": "number"
-        },
-        "hp": {
-          "type": "number"
-        },
-        "maxHp": {
-          "type": "number"
-        },
-        "mp": {
-          "type": "number"
-        },
-        "maxMp": {
-          "type": "number"
-        },
-        "gold": {
-          "type": "number"
-        },
-        "playTimeSec": {
-          "type": "number"
-        },
-        "posX": {
-          "type": "number"
-        },
-        "posY": {
-          "type": "number"
-        },
-        "posZ": {
-          "type": "number"
-        },
-        "equippedWeapon": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "equippedArmor": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "equippedRelic": {
-          "type": "string",
-          "maxLength": 64
-        },
-        "activeAbilities": {
-          "type": "array"
-        },
-        "unlockedAbilities": {
-          "type": "array"
-        },
-        "inventoryKeys": {
-          "type": "array"
-        },
-        "inventoryCounts": {
-          "type": "array"
-        },
-        "questStage": {
-          "type": "number"
-        },
-        "secretFound": {
-          "type": "boolean"
-        },
-        "bossDefeated": {
-          "type": "boolean"
-        },
-        "dragonUnlocked": {
-          "type": "boolean"
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time"
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time"
-        }
+        "level": { "type": "number" },
+        "xp": { "type": "number" },
+        "hp": { "type": "number" },
+        "maxHp": { "type": "number" },
+        "mp": { "type": "number" },
+        "maxMp": { "type": "number" },
+        "gold": { "type": "number" },
+        "playTimeSec": { "type": "number" },
+        "posX": { "type": "number" },
+        "posY": { "type": "number" },
+        "posZ": { "type": "number" },
+        "equippedWeapon": { "type": "string", "maxLength": 64 },
+        "equippedArmor": { "type": "string", "maxLength": 64 },
+        "equippedRelic": { "type": "string", "maxLength": 64 },
+        "activeAbilities": { "type": "array" },
+        "unlockedAbilities": { "type": "array" },
+        "inventoryKeys": { "type": "array" },
+        "inventoryCounts": { "type": "array" },
+        "questStage": { "type": "number" },
+        "secretFound": { "type": "boolean" },
+        "bossDefeated": { "type": "boolean" },
+        "dragonUnlocked": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "ownerId",
-        "slotName",
-        "region",
-        "level",
-        "xp",
-        "hp",
-        "maxHp",
-        "mp",
-        "maxMp",
-        "gold",
-        "playTimeSec",
-        "posX",
-        "posY",
-        "posZ",
-        "equippedWeapon",
-        "equippedArmor",
-        "equippedRelic",
-        "activeAbilities",
-        "unlockedAbilities",
-        "inventoryKeys",
-        "inventoryCounts",
-        "questStage",
-        "secretFound",
-        "bossDefeated",
-        "dragonUnlocked",
-        "createdAt",
-        "updatedAt"
+        "ownerId", "slotName", "region", "level", "xp", "hp", "maxHp", "mp", "maxMp",
+        "gold", "playTimeSec", "posX", "posY", "posZ", "equippedWeapon", "equippedArmor",
+        "equippedRelic", "activeAbilities", "unlockedAbilities", "inventoryKeys",
+        "inventoryCounts", "questStage", "secretFound", "bossDefeated", "dragonUnlocked",
+        "createdAt", "updatedAt"
       ]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private player profile keyed by Firebase Auth UID."
+      "description": "Private player account profile keyed by Firebase Auth UID."
+    },
+    "/users/{userId}/characters/{slotId}": {
+      "schema": { "$ref": "#/entities/CharacterSlot" },
+      "description": "Account-owned 2.5D Chibi character slots (4 slots per account)."
     },
     "/users/{userId}/saves/{slotId}": {
       "schema": { "$ref": "#/entities/CloudSaveSlot" },
-      "description": "User-owned Silicon Age cloud save slots."
+      "description": "Legacy user-owned cloud save slots."
+    },
+    "/world_presence/{userId}": {
+      "schema": { "$ref": "#/entities/WorldPresence" },
+      "description": "Live non-PII multiplayer presence for all online players in the shared world."
     }
   }
 }

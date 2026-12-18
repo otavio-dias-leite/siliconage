@@ -1,17 +1,12 @@
-export type GamePhase = 'title' | 'playing' | 'paused';
+export type GamePhase =
+  | 'title'
+  | 'auth'
+  | 'characters'
+  | 'worldmap'
+  | 'playing'
+  | 'paused'
+  | 'exited';
 
-/**
- * 8-direction compass facing relative to the active 3D camera.
- * Matches the 8-direction chibi turnaround:
- * S  = facing directly toward the camera (front)
- * SE = front-right 3/4
- * E  = right profile
- * NE = back-right 3/4
- * N  = facing directly away from the camera (back, crimson cape & crest)
- * NW = back-left 3/4
- * W  = left profile
- * SW = front-left 3/4
- */
 export type SpriteDirection = 'S' | 'SE' | 'E' | 'NE' | 'N' | 'NW' | 'W' | 'SW';
 
 export type ChibiAnimState =
@@ -24,7 +19,62 @@ export type ChibiAnimState =
   | 'dash'
   | 'attack';
 
-export type CameraPreset = 'standard' | 'close' | 'overview';
+export type CameraMode = 'first' | 'third' | 'tactical';
+
+export type RegionId = 'meadow' | 'magma' | 'mountains' | 'beach';
+
+export type TransportType = 'train' | 'armored_train' | 'zeppelin' | 'ship';
+
+export type ArmorId = 'none' | 'gothic_plate';
+
+export type WeaponId = 'none' | 'gothic_sword' | 'silicon_blade';
+
+export type HairTone = 'obsidian' | 'ash' | 'crimson' | 'ivory';
+
+export type EyeTone = 'crimson' | 'cyan' | 'amber' | 'emerald';
+
+export interface CharacterAppearance {
+  hairTone: HairTone;
+  eyeTone: EyeTone;
+  armorId: ArmorId;
+  weaponId: WeaponId;
+}
+
+export interface CharacterSlotData extends CharacterAppearance {
+  slotIndex: number;
+  ownerId: string;
+  name: string;
+  region: RegionId;
+  level: number;
+  xp: number;
+  slimesDefeated: number;
+  posX: number;
+  posY: number;
+  posZ: number;
+}
+
+export interface RemotePlayerPresence extends CharacterAppearance {
+  uid: string;
+  characterName: string;
+  region: RegionId;
+  x: number;
+  y: number;
+  z: number;
+  facingAngle: number;
+  animState: ChibiAnimState;
+  active: boolean;
+  updatedAtMs: number;
+}
+
+export interface MovementInput {
+  moveX: number;
+  moveZ: number;
+  sprint: boolean;
+  jumpPressed: boolean;
+  jumpHeld: boolean;
+  dashPressed: boolean;
+  attackPressed: boolean;
+}
 
 export interface PlayerState {
   x: number;
@@ -33,12 +83,10 @@ export interface PlayerState {
   vx: number;
   vy: number;
   vz: number;
-  /** World-space facing angle in radians (0 = +Z toward default camera, PI/2 = +X right) */
   facingAngle: number;
   grounded: boolean;
   coyoteTimer: number;
   jumpBufferTimer: number;
-  landTimer: number;
   dashTimer: number;
   dashCooldown: number;
   dashDirX: number;
@@ -46,47 +94,51 @@ export interface PlayerState {
   attackTimer: number;
   attackDuration: number;
   attackCombo: number;
-  attackComboResetTimer: number;
-  attackBufferTimer: number;
-  /** Distance-synced walk/run gait cycle phase in radians */
+  comboResetTimer: number;
+  landTimer: number;
+  animState: ChibiAnimState;
   gaitPhase: number;
-  /** Continuous animation clock for idle breathing, cape physics & blinks */
   animTime: number;
-  /** Smooth 2D squash & stretch multipliers */
   scaleX: number;
   scaleY: number;
-  /** Current horizontal speed magnitude */
-  speed: number;
-  /** Current 2D animation state */
-  animState: ChibiAnimState;
+  stepDistAccum: number;
 }
 
-export interface MovementInput {
-  moveX: number; // screen-right (-1..1)
-  moveZ: number; // screen-forward (-1..1, +1 = away from camera / up on screen)
-  sprint: boolean;
-  jumpPressed: boolean;
-  jumpHeld: boolean;
-  dashPressed: boolean;
-  attackPressed: boolean;
-}
-
-export interface StepEvents {
+export interface PhysicsStepEvents {
+  footstep: boolean;
   jumped: boolean;
   landed: boolean;
   dashed: boolean;
   attacked: boolean;
-  footstep: boolean;
+  /** Imperceptible infinite-ocean radial treadmill shift applied this frame (0 on land) */
+  wrapDx: number;
+  wrapDz: number;
 }
 
 export interface HudState {
   phase: GamePhase;
-  zoneName: string;
+  characterName: string;
+  level: number;
+  xp: number;
+  xpToNext: number;
+  slimesDefeated: number;
+  region: RegionId;
+  regionName: string;
+  inVehicle: boolean;
+  vehicleLabel: string;
+  inInfiniteSea: boolean;
+  pointerLocked: boolean;
   animState: ChibiAnimState;
   direction: SpriteDirection;
-  cameraPreset: CameraPreset;
+  cameraMode: CameraMode;
+  armorId: ArmorId;
+  weaponId: WeaponId;
+  attackProgress: number;
+  isMoving: boolean;
   muted: boolean;
   dashReadyPct: number;
+  onlinePlayersCount: number;
+  isOnlineMode: boolean;
   playerX: number;
   playerZ: number;
 }

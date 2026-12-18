@@ -6,18 +6,22 @@ import {
   sliceSeamlessTile,
 } from './TilesetSlicer';
 
-export const MEADOW_TILESET_URL = '/src/assets/images/meadow_art_tileset_1797622804696.jpg';
+import meadowTilesetUrl from '../assets/images/meadow_art_tileset_1797622804696.jpg';
+import biomesTilesetUrl from '../assets/images/biomes_ground_tileset_1797623978351.jpg';
+
+export const MEADOW_TILESET_URL = meadowTilesetUrl;
+export const BIOMES_TILESET_URL = biomesTilesetUrl;
 
 export interface WorldTexturePack {
-  grassAlbedo: THREE.CanvasTexture;
-  grassBump: THREE.CanvasTexture;
-  grassRoughness: THREE.CanvasTexture;
+  meadowAlbedo: THREE.CanvasTexture;
+  meadowBump: THREE.CanvasTexture;
+  magmaAlbedo: THREE.CanvasTexture;
+  mountainAlbedo: THREE.CanvasTexture;
+  beachAlbedo: THREE.CanvasTexture;
   tuftAlpha: THREE.CanvasTexture;
   flowerAlbedo: THREE.CanvasTexture;
   rockAlbedo: THREE.CanvasTexture;
   rockBump: THREE.CanvasTexture;
-  mossAlbedo: THREE.CanvasTexture;
-  clearingDecal: THREE.CanvasTexture;
   contactShadow: THREE.CanvasTexture;
   skyGradient: THREE.CanvasTexture;
   dispose: () => void;
@@ -55,29 +59,32 @@ function configureTexture(
 }
 
 /**
- * Loads the hand-painted 2x2 Meadow Art Tileset (`meadow_art_tileset`) and slices all 4 quadrants
- * on the fly into seamless 3D terrain/boulder textures and alpha-cutout 2D grass & wildflower cards:
- *   - Top-Left (0,0): Seamless illustrated meadow grass albedo + derived bump
- *   - Top-Right (1,0): Seamless illustrated mossy granite stone albedo + derived bump
- *   - Bottom-Left (0,1): White-keyed cutout illustrated grass tuft cluster
- *   - Bottom-Right (1,1): Border-flood-fill cutout daisies & golden buttercups (preserves white petals!)
+ * Loads & slices our hand-painted 2x2 Biome Ground Tileset (`biomes_ground_tileset`)
+ * and 2x2 Meadow Foliage/Rock Tileset (`meadow_art_tileset`) at runtime!
  */
 export function createWorldTexturePack(maxAnisotropy: number): WorldTexturePack {
   const aniso = Math.min(maxAnisotropy || 4, 8);
   let disposed = false;
 
-  // Lightweight initial backing canvases (immediately overwritten on the fly once tileset slices complete!)
-  const [gCanvas, gCtx] = makeCanvas(512, 512);
-  gCtx.fillStyle = '#5c9b3d';
-  gCtx.fillRect(0, 0, 512, 512);
+  const [mCanvas, mCtx] = makeCanvas(512, 512);
+  mCtx.fillStyle = '#5c9b3d';
+  mCtx.fillRect(0, 0, 512, 512);
 
-  const [gbCanvas, gbCtx] = makeCanvas(512, 512);
-  gbCtx.fillStyle = '#808080';
-  gbCtx.fillRect(0, 0, 512, 512);
+  const [mbCanvas, mbCtx] = makeCanvas(512, 512);
+  mbCtx.fillStyle = '#808080';
+  mbCtx.fillRect(0, 0, 512, 512);
 
-  const [grCanvas, grCtx] = makeCanvas(256, 256);
-  grCtx.fillStyle = '#dcdcdc';
-  grCtx.fillRect(0, 0, 256, 256);
+  const [magCanvas, magCtx] = makeCanvas(512, 512);
+  magCtx.fillStyle = '#3d2420';
+  magCtx.fillRect(0, 0, 512, 512);
+
+  const [mntCanvas, mntCtx] = makeCanvas(512, 512);
+  mntCtx.fillStyle = '#7b878c';
+  mntCtx.fillRect(0, 0, 512, 512);
+
+  const [bchCanvas, bchCtx] = makeCanvas(512, 512);
+  bchCtx.fillStyle = '#e5cf95';
+  bchCtx.fillRect(0, 0, 512, 512);
 
   const [tCanvas] = makeCanvas(384, 384);
   const [fCanvas] = makeCanvas(384, 384);
@@ -90,20 +97,6 @@ export function createWorldTexturePack(maxAnisotropy: number): WorldTexturePack 
   rbCtx.fillStyle = '#808080';
   rbCtx.fillRect(0, 0, 512, 512);
 
-  const [mCanvas, mCtx] = makeCanvas(256, 256);
-  mCtx.fillStyle = '#5b9a3d';
-  mCtx.fillRect(0, 0, 256, 256);
-
-  // Subtle sunlit spawn clearing radial blend (pure alpha gradient, no shapes)
-  const [cCanvas, cCtx] = makeCanvas(256, 256);
-  const cGrad = cCtx.createRadialGradient(128, 128, 16, 128, 128, 120);
-  cGrad.addColorStop(0, 'rgba(182, 164, 114, 0.52)');
-  cGrad.addColorStop(0.55, 'rgba(156, 148, 92, 0.28)');
-  cGrad.addColorStop(1, 'rgba(122, 148, 72, 0)');
-  cCtx.fillStyle = cGrad;
-  cCtx.fillRect(0, 0, 256, 256);
-
-  // Soft ground contact shadow disc (pure alpha radial gradient)
   const [sCanvas, sCtx] = makeCanvas(256, 256);
   const sGrad = sCtx.createRadialGradient(128, 128, 14, 128, 128, 122);
   sGrad.addColorStop(0, 'rgba(16, 28, 14, 0.62)');
@@ -113,7 +106,6 @@ export function createWorldTexturePack(maxAnisotropy: number): WorldTexturePack 
   sCtx.fillStyle = sGrad;
   sCtx.fillRect(0, 0, 256, 256);
 
-  // Luminous storybook sky gradient dome (pure linear atmospheric gradient)
   const [skyCanvas, skyCtx] = makeCanvas(256, 512);
   const skyGrad = skyCtx.createLinearGradient(0, 0, 0, 512);
   skyGrad.addColorStop(0.0, '#468dd4');
@@ -124,42 +116,54 @@ export function createWorldTexturePack(maxAnisotropy: number): WorldTexturePack 
   skyCtx.fillStyle = skyGrad;
   skyCtx.fillRect(0, 0, 256, 512);
 
-  const grassAlbedo = configureTexture(gCanvas, aniso, { srgb: true, repeat: [22, 22] });
-  const grassBump = configureTexture(gbCanvas, aniso, { srgb: false, repeat: [22, 22] });
-  const grassRoughness = configureTexture(grCanvas, aniso, { srgb: false, repeat: [22, 22] });
+  const meadowAlbedo = configureTexture(mCanvas, aniso, { srgb: true, repeat: [20, 20] });
+  const meadowBump = configureTexture(mbCanvas, aniso, { srgb: false, repeat: [20, 20] });
+  const magmaAlbedo = configureTexture(magCanvas, aniso, { srgb: true, repeat: [14, 14] });
+  const mountainAlbedo = configureTexture(mntCanvas, aniso, { srgb: true, repeat: [14, 14] });
+  const beachAlbedo = configureTexture(bchCanvas, aniso, { srgb: true, repeat: [14, 14] });
   const tuftAlpha = configureTexture(tCanvas, aniso, { srgb: true, clamp: true });
   const flowerAlbedo = configureTexture(fCanvas, aniso, { srgb: true, clamp: true });
   const rockAlbedo = configureTexture(rCanvas, aniso, { srgb: true, repeat: [2, 2] });
   const rockBump = configureTexture(rbCanvas, aniso, { srgb: false, repeat: [2, 2] });
-  const mossAlbedo = configureTexture(mCanvas, aniso, { srgb: true, repeat: [2, 2] });
-  const clearingDecal = configureTexture(cCanvas, aniso, { srgb: true, clamp: true });
   const contactShadow = configureTexture(sCanvas, 1, { srgb: true, clamp: true });
   const skyGradient = configureTexture(skyCanvas, 1, { srgb: true, clamp: true });
 
-  // Slice the 2x2 Meadow Art Tileset at runtime and push directly into our Three.js textures!
+  // 1. Slice 4-Biome Ground Tileset (Meadow, Magma, Wind Mountains, Golden Beach)
+  loadImageElement(BIOMES_TILESET_URL)
+    .then((img) => {
+      if (disposed) return;
+      const meadow = sliceSeamlessTile(img, 2, 2, 0, 0, 512, 10);
+      const meadowB = deriveBumpCanvasFromAlbedo(meadow);
+      mCtx.drawImage(meadow, 0, 0);
+      mbCtx.drawImage(meadowB, 0, 0);
+      meadowAlbedo.needsUpdate = true;
+      meadowBump.needsUpdate = true;
+
+      const magma = sliceSeamlessTile(img, 2, 2, 1, 0, 512, 10);
+      magCtx.drawImage(magma, 0, 0);
+      magmaAlbedo.needsUpdate = true;
+
+      const mountain = sliceSeamlessTile(img, 2, 2, 0, 1, 512, 10);
+      mntCtx.drawImage(mountain, 0, 0);
+      mountainAlbedo.needsUpdate = true;
+
+      const beach = sliceSeamlessTile(img, 2, 2, 1, 1, 512, 10);
+      bchCtx.drawImage(beach, 0, 0);
+      beachAlbedo.needsUpdate = true;
+    })
+    .catch((err) => console.error('Failed to load biomes tileset:', err));
+
+  // 2. Slice Stone + Cutout Foliage Tufts + Cutout Wildflowers
   loadImageElement(MEADOW_TILESET_URL)
     .then((img) => {
       if (disposed) return;
-
-      // 1. Top-Left (col 0, row 0): Seamless illustrated meadow grass tile + derived bump + moss cap
-      const seamlessGrass = sliceSeamlessTile(img, 2, 2, 0, 0, 512, 10);
-      const grassBumpCanvas = deriveBumpCanvasFromAlbedo(seamlessGrass);
-      gCtx.drawImage(seamlessGrass, 0, 0, 512, 512);
-      gbCtx.drawImage(grassBumpCanvas, 0, 0, 512, 512);
-      mCtx.drawImage(seamlessGrass, 0, 0, 256, 256);
-      grassAlbedo.needsUpdate = true;
-      grassBump.needsUpdate = true;
-      mossAlbedo.needsUpdate = true;
-
-      // 2. Top-Right (col 1, row 0): Seamless illustrated fantasy granite stone tile + derived bump
-      const seamlessRock = sliceSeamlessTile(img, 2, 2, 1, 0, 512, 10);
-      const rockBumpCanvas = deriveBumpCanvasFromAlbedo(seamlessRock);
-      rCtx.drawImage(seamlessRock, 0, 0, 512, 512);
-      rbCtx.drawImage(rockBumpCanvas, 0, 0, 512, 512);
+      const rock = sliceSeamlessTile(img, 2, 2, 1, 0, 512, 10);
+      const rockB = deriveBumpCanvasFromAlbedo(rock);
+      rCtx.drawImage(rock, 0, 0);
+      rbCtx.drawImage(rockB, 0, 0);
       rockAlbedo.needsUpdate = true;
       rockBump.needsUpdate = true;
 
-      // 3. Bottom-Left (col 0, row 1): Illustrated grass tuft cutout (removes exterior & enclosed white pockets)
       const tuftCutout = sliceCutoutSpriteCell(img, 2, 2, 0, 1, 384, {
         insetPx: 8,
         whiteThreshold: 232,
@@ -173,7 +177,6 @@ export function createWorldTexturePack(maxAnisotropy: number): WorldTexturePack 
       tCtx.drawImage(tuftCutout, 0, 0);
       tuftAlpha.needsUpdate = true;
 
-      // 4. Bottom-Right (col 1, row 1): Illustrated wildflowers cutout (border flood-fill preserves white daisies!)
       const flowerCutout = sliceCutoutSpriteCell(img, 2, 2, 1, 1, 384, {
         insetPx: 8,
         whiteThreshold: 234,
@@ -187,34 +190,32 @@ export function createWorldTexturePack(maxAnisotropy: number): WorldTexturePack 
       fCtx.drawImage(flowerCutout, 0, 0);
       flowerAlbedo.needsUpdate = true;
     })
-    .catch((err) => {
-      console.error('Failed to load Meadow tileset:', err);
-    });
+    .catch((err) => console.error('Failed to load meadow foliage tileset:', err));
 
   const all = [
-    grassAlbedo,
-    grassBump,
-    grassRoughness,
+    meadowAlbedo,
+    meadowBump,
+    magmaAlbedo,
+    mountainAlbedo,
+    beachAlbedo,
     tuftAlpha,
     flowerAlbedo,
     rockAlbedo,
     rockBump,
-    mossAlbedo,
-    clearingDecal,
     contactShadow,
     skyGradient,
   ];
 
   return {
-    grassAlbedo,
-    grassBump,
-    grassRoughness,
+    meadowAlbedo,
+    meadowBump,
+    magmaAlbedo,
+    mountainAlbedo,
+    beachAlbedo,
     tuftAlpha,
     flowerAlbedo,
     rockAlbedo,
     rockBump,
-    mossAlbedo,
-    clearingDecal,
     contactShadow,
     skyGradient,
     dispose: () => {

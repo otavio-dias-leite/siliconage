@@ -21,20 +21,39 @@ export interface ChibiFrameSpec {
   row: number;
   col: number;
   flipX: boolean;
-  /** Subtle dynamic transform polish applied to the sliced sprite image (no geometric drawing!) */
   bobPx: number;
   leanRad: number;
   stretchX: number;
   stretchY: number;
 }
 
+export interface ArmorLayerPlacement {
+  /** Armor torso plate cell in Row 0 of armor_layer_tileset (cols 0..3) */
+  plateCol: number;
+  /** Cape cell in Row 1 of armor_layer_tileset (cols 0..3) */
+  capeCol: number;
+  /** Whether cape draws in front of the torso (back views N/NE/NW) vs behind the body */
+  capeInFront: boolean;
+  /** Horizontal offset (px in 512px composite space) for torso plate alignment */
+  plateOffsetX: number;
+  plateOffsetY: number;
+  plateScaleX: number;
+  plateScaleY: number;
+  /** Cape anchor offset (px in 512px composite space) */
+  capeOffsetX: number;
+  capeOffsetY: number;
+  capeScaleX: number;
+  capeScaleY: number;
+}
+
 export interface FloodFillOptions {
-  /** Luminance threshold above which near-white pixels are considered background (default 236) */
   whiteThreshold?: number;
-  /** Max RGB channel spread allowed for neutral white background (default 28) */
   maxChroma?: number;
-  /** If true, also clears enclosed interior pure-white pockets (ideal for grass tufts with no white petals) */
   clearEnclosedWhite?: boolean;
+  /** Optional vertical top crop ratio (0..1) to strip mannequin heads above collars in cape overlay cells */
+  stripTopRatio?: number;
+  /** Optional peach mannequin skin remover for isolated armor/cape overlays */
+  stripMannequinSkin?: boolean;
 }
 
 /**
@@ -77,12 +96,26 @@ export function removeWhiteBackgroundFloodFill(
   const whiteThreshold = options.whiteThreshold ?? 234;
   const maxChroma = options.maxChroma ?? 30;
   const clearEnclosedWhite = options.clearEnclosedWhite ?? false;
+  const stripTopRatio = options.stripTopRatio ?? 0;
+  const stripMannequinSkin = options.stripMannequinSkin ?? false;
 
   const total = width * height;
   if (total === 0) return;
 
+  // Optional top strip (e.g., mannequin head above cape collar in cape overlay sheet)
+  if (stripTopRatio > 0) {
+    const cutY = Math.floor(height * stripTopRatio);
+    for (let y = 0; y < cutY; y++) {
+      const rowOff = y * width;
+      for (let x = 0; x < width; x++) {
+        rgba[(rowOff + x) * 4 + 3] = 0;
+      }
+    }
+  }
+
   const isBgPixel = (idx: number): boolean => {
     const o = idx * 4;
+    if (rgba[o + 3] === 0) return true;
     const r = rgba[o];
     const g = rgba[o + 1];
     const b = rgba[o + 2];
@@ -105,7 +138,6 @@ export function removeWhiteBackgroundFloodFill(
     }
   };
 
-  // Seed flood-fill from all 4 outer borders of the sliced tile
   for (let x = 0; x < width; x++) {
     enqueueIfBg(x, 0);
     enqueueIfBg(x, height - 1);
@@ -117,7 +149,7 @@ export function removeWhiteBackgroundFloodFill(
 
   while (head < tail) {
     const idx = queue[head++];
-    rgba[idx * 4 + 3] = 0; // Transparent!
+    rgba[idx * 4 + 3] = 0;
 
     const x = idx % width;
     const y = (idx - x) / width;
@@ -128,7 +160,6 @@ export function removeWhiteBackgroundFloodFill(
     if (y + 1 < height) enqueueIfBg(x, y + 1);
   }
 
-  // Optional pass for foliage tiles (e.g. grass tufts) that have tiny enclosed white pockets between blades
   if (clearEnclosedWhite) {
     for (let idx = 0; idx < total; idx++) {
       if (visited[idx]) continue;
@@ -139,6 +170,24 @@ export function removeWhiteBackgroundFloodFill(
       const maxC = Math.max(r, g, b);
       const minC = Math.min(r, g, b);
       if (minC >= 232 && maxC - minC <= 24) {
+        visited[idx] = 1;
+        rgba[o + 3] = 0;
+      }
+    }
+  }
+
+  // Strip warm peach mannequin skin nubs in standalone armor/cape equipment overlays
+  // (armor is cool dark gunmetal gray + brown leather + crimson cape, never warm bright peach!)
+  if (stripMannequinSkin) {
+    for (let idx = 0; idx < total; idx++) {
+      const o = idx * 4;
+      if (rgba[o + 3] === 0) continue;
+      const r = rgba[o];
+      const g = rgba[o + 1];
+      const b = rgba[o + 2];
+      const isWarmPeach =
+        r >= 205 && g >= 158 && b >= 122 && r - b >= 34 && r - g >= 14 && g > b + 12;
+      if (isWarmPeach) {
         visited[idx] = 1;
         rgba[o + 3] = 0;
       }
@@ -165,11 +214,9 @@ export function removeWhiteBackgroundFloodFill(
       const lum = (r + g + b) / 3;
       const chroma = Math.max(r, g, b) - Math.min(r, g, b);
 
-      // Soften bright gray/white JPEG-compression fringe pixels touching the removed background
       if (lum > 185 && chroma < 38) {
         const factor = Math.max(0, Math.min(1, (240 - lum) / 55));
         rgba[o + 3] = Math.round(rgba[o + 3] * factor);
-        // Darken residual fringe slightly toward crisp ink so zero white halo appears over green grass
         rgba[o] = Math.round(r * 0.55);
         rgba[o + 1] = Math.round(g * 0.55);
         rgba[o + 2] = Math.round(b * 0.55);
@@ -179,8 +226,7 @@ export function removeWhiteBackgroundFloodFill(
 }
 
 /**
- * Computes the tight non-transparent bounding box of a sliced sprite cell
- * so every sliced frame can be normalized and bottom-center grounded with zero jitter.
+ * Computes the tight non-transparent bounding box of a sliced sprite cell.
  */
 export function computeOpaqueBounds(
   rgba: Uint8ClampedArray,
@@ -223,12 +269,12 @@ export function computeOpaqueBounds(
 
 /**
  * Pure deterministic selector mapping 8-direction facing + animation state + gait phase
- * to the exact cell `(row, col)` and horizontal flip of our 4x4 Chibi animation tileset:
+ * to our standardized, aligned 4x4 UNARMORED Chibi base sprite sheet (`chibi_base_unarmored`):
  *
- *   Row 0: (0,0) Front Idle | (0,1) 3/4-R Run A | (0,2) 3/4-R Run B | (0,3) Front Sword Slash
- *   Row 1: (1,0) 3/4-R Idle | (1,1) 3/4-R Run C | (1,2) 3/4-R Run D | (1,3) 3/4-R Sword Slash
- *   Row 2: (2,0) Side-R Idle| (2,1) Side-R Run A| (2,2) Side-R Run B| (2,3) Side-R Sword Thrust
- *   Row 3: (3,0) Back Idle  | (3,1) Side-R SprintA| (3,2) Side-R SprintB| (3,3) 3/4-Back-R
+ *   Row 0: (0,0) Front Idle  | (0,1) Front Walk 1 | (0,2) Front Walk 2 | (0,3) Front Combat Ready
+ *   Row 1: (1,0) 3/4-R Idle  | (1,1) 3/4-R Run 1  | (1,2) 3/4-R Run 2  | (1,3) 3/4-R Lunge Strike
+ *   Row 2: (2,0) Side-R Idle | (2,1) Side-R Run 1 | (2,2) Side-R Run 2 | (2,3) Side-R Forward Strike
+ *   Row 3: (3,0) Back Idle   | (3,1) Back Walk 1  | (3,2) Back Walk 2  | (3,3) 3/4-Back-R
  */
 export function selectChibiFrameSpec(
   direction: SpriteDirection,
@@ -238,7 +284,6 @@ export function selectChibiFrameSpec(
   attackCombo: number,
   attackProgress: number,
 ): ChibiFrameSpec {
-  // 4-step rhythmic cycle synced directly to real distance traveled (gaitPhase)
   const stepIdx = ((Math.floor((gaitPhase / (Math.PI * 2)) * 4) % 4) + 4) % 4;
   const breath = Math.sin(animTime * 3.1);
   const strideBounce = Math.abs(Math.sin(gaitPhase));
@@ -251,14 +296,13 @@ export function selectChibiFrameSpec(
   let stretchX = 1;
   let stretchY = 1;
 
-  // Base breathing / stride motion polish
   if (animState === 'idle') {
-    stretchY = 1 + breath * 0.016;
-    stretchX = 1 - breath * 0.01;
+    stretchY = 1 + breath * 0.015;
+    stretchX = 1 - breath * 0.008;
   } else if (animState === 'walk' || animState === 'run') {
     const isRun = animState === 'run';
-    bobPx = -strideBounce * (isRun ? 16 : 9);
-    leanRad = isRun ? 0.05 : 0.025;
+    bobPx = -strideBounce * (isRun ? 15 : 8);
+    leanRad = isRun ? 0.05 : 0.02;
   } else if (animState === 'jump') {
     bobPx = -10;
     stretchX = 0.94;
@@ -273,7 +317,7 @@ export function selectChibiFrameSpec(
     stretchY = 0.91;
   } else if (animState === 'dash') {
     leanRad = 0.14;
-    stretchX = 1.1;
+    stretchX = 1.09;
     stretchY = 0.93;
   } else if (animState === 'attack') {
     const impact = attackProgress > 0.22 && attackProgress < 0.62 ? 1 : 0;
@@ -282,7 +326,6 @@ export function selectChibiFrameSpec(
     bobPx = impact ? -5 : 2;
   }
 
-  // Select exact sliced tileset frame per direction & action
   switch (direction) {
     case 'S': {
       if (animState === 'attack') {
@@ -290,24 +333,21 @@ export function selectChibiFrameSpec(
         col = 3;
         flipX = attackCombo === 2;
       } else if (animState === 'walk' || animState === 'run') {
-        // Lively 4-step front-facing stride alternating left/right steps
         const seq: Array<[number, number, boolean]> = [
-          [1, 0, false],
           [0, 1, false],
-          [1, 0, true],
+          [0, 0, false],
           [0, 1, true],
+          [0, 0, false],
         ];
         [row, col, flipX] = seq[stepIdx];
-        leanRad = stepIdx === 1 ? 0.04 : stepIdx === 3 ? -0.04 : 0;
       } else if (animState === 'dash') {
-        row = 1;
+        row = 0;
         col = 2;
       } else if (animState === 'jump' || animState === 'fall') {
         row = 0;
-        col = 2;
+        col = 3;
       } else {
-        // Natural arms-down heroic standing stance (1,0) instead of wide A-pose!
-        row = 1;
+        row = 0;
         col = 0;
       }
       break;
@@ -317,21 +357,17 @@ export function selectChibiFrameSpec(
     case 'SW': {
       flipX = direction === 'SW';
       if (animState === 'attack') {
-        row = attackCombo === 2 ? 0 : 1;
+        row = 1;
         col = 3;
       } else if (animState === 'walk' || animState === 'run') {
-        // Native 4-frame 3/4-right running cycle from rows 0 & 1!
         const seq: Array<[number, number]> = [
-          [0, 1],
           [1, 1],
-          [0, 2],
+          [1, 0],
           [1, 2],
+          [1, 0],
         ];
         [row, col] = seq[stepIdx];
-      } else if (animState === 'dash') {
-        row = 3;
-        col = 2;
-      } else if (animState === 'jump' || animState === 'fall') {
+      } else if (animState === 'dash' || animState === 'jump' || animState === 'fall') {
         row = 1;
         col = 2;
       } else {
@@ -345,23 +381,19 @@ export function selectChibiFrameSpec(
     case 'W': {
       flipX = direction === 'W';
       if (animState === 'attack') {
-        row = attackCombo === 2 ? 1 : 2;
+        row = 2;
         col = 3;
       } else if (animState === 'walk' || animState === 'run') {
-        // Native 4-frame strict side-profile running cycle from rows 2 & 3!
         const seq: Array<[number, number]> = [
           [2, 1],
-          [3, 1],
+          [2, 0],
           [2, 2],
-          [3, 2],
+          [2, 0],
         ];
         [row, col] = seq[stepIdx];
-      } else if (animState === 'dash') {
-        row = 3;
+      } else if (animState === 'dash' || animState === 'jump' || animState === 'fall') {
+        row = 2;
         col = 2;
-      } else if (animState === 'jump' || animState === 'fall') {
-        row = 3;
-        col = 1;
       } else {
         row = 2;
         col = 0;
@@ -376,18 +408,13 @@ export function selectChibiFrameSpec(
         row = 2;
         col = 3;
       } else if (animState === 'walk' || animState === 'run') {
-        // Alternating back-3/4 cape stride showing gothic winged crest!
         const seq: Array<[number, number]> = [
           [3, 3],
-          [3, 0],
+          [3, 1],
           [3, 3],
-          [3, 3],
+          [3, 2],
         ];
         [row, col] = seq[stepIdx];
-        leanRad = stepIdx === 0 ? 0.05 : stepIdx === 2 ? -0.04 : 0.02;
-      } else if (animState === 'dash') {
-        row = 3;
-        col = 2;
       } else {
         row = 3;
         col = 3;
@@ -397,24 +424,17 @@ export function selectChibiFrameSpec(
 
     case 'N': {
       if (animState === 'attack') {
-        row = 2;
-        col = 3;
+        row = 3;
+        col = 1;
         flipX = attackCombo === 2;
       } else if (animState === 'walk' || animState === 'run') {
-        // 4-step rhythmic back run swaying left/right while keeping the crimson gothic crest center stage!
-        const seq: Array<[number, number, boolean]> = [
-          [3, 0, false],
-          [3, 3, false],
-          [3, 0, false],
-          [3, 3, true],
+        const seq: Array<[number, number]> = [
+          [3, 1],
+          [3, 0],
+          [3, 2],
+          [3, 0],
         ];
-        [row, col, flipX] = seq[stepIdx];
-        leanRad = stepIdx === 1 ? 0.04 : stepIdx === 3 ? -0.04 : 0;
-      } else if (animState === 'dash') {
-        row = 3;
-        col = 0;
-        stretchX = 0.94;
-        stretchY = 1.06;
+        [row, col] = seq[stepIdx];
       } else {
         row = 3;
         col = 0;
@@ -424,6 +444,88 @@ export function selectChibiFrameSpec(
   }
 
   return { row, col, flipX, bobPx, leanRad, stretchX, stretchY };
+}
+
+/**
+ * Pure alignment map linking every facing direction to the exact independent Armor Plate cell
+ * and Cape Layer cell in `armor_layer_tileset` so all layers form ONE seamless unified figure!
+ */
+export function selectArmorLayerPlacement(direction: SpriteDirection): ArmorLayerPlacement {
+  switch (direction) {
+    case 'S':
+      return {
+        plateCol: 0,
+        capeCol: 0,
+        capeInFront: false,
+        plateOffsetX: 0,
+        plateOffsetY: -134,
+        plateScaleX: 0.49,
+        plateScaleY: 0.45,
+        capeOffsetX: 0,
+        capeOffsetY: -128,
+        capeScaleX: 0.56,
+        capeScaleY: 0.56,
+      };
+    case 'SE':
+    case 'SW':
+      return {
+        plateCol: 1,
+        capeCol: 0,
+        capeInFront: false,
+        plateOffsetX: 3,
+        plateOffsetY: -134,
+        plateScaleX: 0.48,
+        plateScaleY: 0.45,
+        capeOffsetX: -12,
+        capeOffsetY: -128,
+        capeScaleX: 0.54,
+        capeScaleY: 0.56,
+      };
+    case 'E':
+    case 'W':
+      return {
+        plateCol: 2,
+        capeCol: 1,
+        capeInFront: false,
+        plateOffsetX: 2,
+        plateOffsetY: -136,
+        plateScaleX: 0.36,
+        plateScaleY: 0.44,
+        capeOffsetX: -48,
+        capeOffsetY: -120,
+        capeScaleX: 0.52,
+        capeScaleY: 0.58,
+      };
+    case 'NE':
+    case 'NW':
+      return {
+        plateCol: 3,
+        capeCol: 3,
+        capeInFront: true,
+        plateOffsetX: 0,
+        plateOffsetY: -136,
+        plateScaleX: 0.46,
+        plateScaleY: 0.44,
+        capeOffsetX: -12,
+        capeOffsetY: -120,
+        capeScaleX: 0.54,
+        capeScaleY: 0.6,
+      };
+    case 'N':
+      return {
+        plateCol: 3,
+        capeCol: 2,
+        capeInFront: true,
+        plateOffsetX: 0,
+        plateOffsetY: -136,
+        plateScaleX: 0.49,
+        plateScaleY: 0.45,
+        capeOffsetX: 0,
+        capeOffsetY: -122,
+        capeScaleX: 0.58,
+        capeScaleY: 0.6,
+      };
+  }
 }
 
 // ============================================================================
@@ -444,7 +546,7 @@ export function loadImageElement(src: string): Promise<HTMLImageElement> {
 /**
  * Slices a single sprite cell from a loaded tileset image, removes its flat white background
  * via border flood-fill, trims tight opaque bounds, and bottom-center grounds it onto a
- * uniform target canvas (`outSize x outSize`) so animations have zero jitter or floating.
+ * uniform target canvas (`outSize x outSize`).
  */
 export function sliceCutoutSpriteCell(
   img: HTMLImageElement,
@@ -457,6 +559,7 @@ export function sliceCutoutSpriteCell(
     insetPx?: number;
     baselineRatio?: number;
     fillHeightRatio?: number;
+    centerVertical?: boolean;
   } = {},
 ): HTMLCanvasElement {
   const rect = computeCellRect(
@@ -469,7 +572,6 @@ export function sliceCutoutSpriteCell(
     options.insetPx ?? 4,
   );
 
-  // 1. Extract raw cell pixels
   const rawCanvas = document.createElement('canvas');
   rawCanvas.width = rect.w;
   rawCanvas.height = rect.h;
@@ -480,7 +582,6 @@ export function sliceCutoutSpriteCell(
   removeWhiteBackgroundFloodFill(imgData.data, rect.w, rect.h, options);
   rawCtx.putImageData(imgData, 0, 0);
 
-  // 2. Auto-detect tight character bounds & bottom-center normalize onto output frame
   const bounds = computeOpaqueBounds(imgData.data, rect.w, rect.h);
   const outCanvas = document.createElement('canvas');
   outCanvas.width = outSize;
@@ -494,9 +595,10 @@ export function sliceCutoutSpriteCell(
   const scale = Math.min(targetMaxH / bounds.height, targetMaxW / bounds.width);
   const drawW = bounds.width * scale;
   const drawH = bounds.height * scale;
-  const baselineY = outSize * (options.baselineRatio ?? 0.92);
   const dx = (outSize - drawW) * 0.5;
-  const dy = baselineY - drawH;
+  const dy = options.centerVertical
+    ? (outSize - drawH) * 0.5
+    : outSize * (options.baselineRatio ?? 0.92) - drawH;
 
   outCtx.imageSmoothingEnabled = true;
   outCtx.imageSmoothingQuality = 'high';
@@ -517,7 +619,7 @@ export function sliceCutoutSpriteCell(
 
 /**
  * Slices a tileable quadrant from a tileset image and makes it 100% seamless via classic
- * offset-wrap diamond crossfade blending (zero edge seams AND zero mirror-kaleidoscope symmetry!).
+ * offset-wrap diamond crossfade blending (zero edge seams AND zero mirror symmetry!).
  */
 export function sliceSeamlessTile(
   img: HTMLImageElement,
@@ -538,7 +640,6 @@ export function sliceSeamlessTile(
     insetPx,
   );
 
-  // 1. Draw the clean cropped tile at target size
   const srcCanvas = document.createElement('canvas');
   srcCanvas.width = outSize;
   srcCanvas.height = outSize;
@@ -548,8 +649,6 @@ export function sliceSeamlessTile(
   srcCtx.drawImage(img, rect.x, rect.y, rect.w, rect.h, 0, 0, outSize, outSize);
   const srcData = srcCtx.getImageData(0, 0, outSize, outSize).data;
 
-  // 2. Offset-wrap crossfade: blend pixel (x,y) with half-shifted pixel ((x+half)%N, (y+half)%N)
-  // using a smooth 2D raised-cosine edge weight so all 4 borders wrap seamlessly with zero symmetry!
   const outCanvas = document.createElement('canvas');
   outCanvas.width = outSize;
   outCanvas.height = outSize;
@@ -564,7 +663,7 @@ export function sliceSeamlessTile(
     const sy = (y + half) % outSize;
     for (let x = 0; x < outSize; x++) {
       const wx = Math.sin((x / outSize) * Math.PI);
-      const wA = wx * wx * wy2; // 1 in interior, smoothly 0 along all 4 edges!
+      const wA = wx * wx * wy2;
       const sx = (x + half) % outSize;
 
       const idxA = (y * outSize + x) * 4;
@@ -583,8 +682,7 @@ export function sliceSeamlessTile(
 }
 
 /**
- * Generates a grayscale bump height canvas directly from a sliced albedo tile canvas
- * so 3D low-poly grass & stones catch directional sunlight with crisp painterly depth!
+ * Generates a grayscale bump height canvas directly from a sliced albedo tile canvas.
  */
 export function deriveBumpCanvasFromAlbedo(albedo: HTMLCanvasElement): HTMLCanvasElement {
   const w = albedo.width;
@@ -602,7 +700,6 @@ export function deriveBumpCanvasFromAlbedo(albedo: HTMLCanvasElement): HTMLCanva
     const lum = Math.round(
       src.data[i] * 0.299 + src.data[i + 1] * 0.587 + src.data[i + 2] * 0.114,
     );
-    // Boost micro-contrast around mid-gray
     const v = Math.max(0, Math.min(255, Math.round(128 + (lum - 128) * 1.45)));
     dst.data[i] = v;
     dst.data[i + 1] = v;

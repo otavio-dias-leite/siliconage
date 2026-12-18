@@ -11,10 +11,6 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -50,6 +46,83 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidCharacterSlot(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'slotIndex', 'name', 'hairTone', 'eyeTone',
+          'region', 'armorId', 'weaponId', 'level', 'xp', 'slimesDefeated',
+          'posX', 'posY', 'posZ', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'slotIndex', 'name', 'hairTone', 'eyeTone',
+          'region', 'armorId', 'weaponId', 'level', 'xp', 'slimesDefeated',
+          'posX', 'posY', 'posZ', 'createdAt', 'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId.size() >= 1
+        && data.ownerId.size() <= 128
+        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.slotIndex is number && data.slotIndex >= 0 && data.slotIndex <= 3
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 24
+        && data.hairTone is string && data.hairTone.size() <= 16
+        && data.hairTone in ['obsidian', 'ash', 'crimson', 'ivory']
+        && data.eyeTone is string && data.eyeTone.size() <= 16
+        && data.eyeTone in ['crimson', 'cyan', 'amber', 'emerald']
+        && data.region is string && data.region.size() <= 24
+        && data.region in ['meadow', 'magma', 'mountains', 'beach']
+        && data.armorId is string && data.armorId.size() <= 24
+        && data.armorId in ['none', 'gothic_plate']
+        && data.weaponId is string && data.weaponId.size() <= 24
+        && data.weaponId in ['none', 'gothic_sword', 'silicon_blade']
+        && data.level is number && data.level >= 1 && data.level <= 99
+        && data.xp is number && data.xp >= 0 && data.xp <= 9999999
+        && data.slimesDefeated is number && data.slimesDefeated >= 0 && data.slimesDefeated <= 999999
+        && data.posX is number && data.posX >= -600 && data.posX <= 600
+        && data.posY is number && data.posY >= -100 && data.posY <= 300
+        && data.posZ is number && data.posZ >= -600 && data.posZ <= 600
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWorldPresence(data, userId) {
+      return data.keys().hasAll([
+          'uid', 'characterName', 'region', 'x', 'y', 'z',
+          'facingAngle', 'animState', 'armorId', 'weaponId',
+          'hairTone', 'eyeTone', 'active', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'characterName', 'region', 'x', 'y', 'z',
+          'facingAngle', 'animState', 'armorId', 'weaponId',
+          'hairTone', 'eyeTone', 'active', 'updatedAt'
+        ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 24
+        && data.region is string && data.region.size() <= 24
+        && data.region in ['meadow', 'magma', 'mountains', 'beach']
+        && data.x is number && data.x >= -600 && data.x <= 600
+        && data.y is number && data.y >= -100 && data.y <= 300
+        && data.z is number && data.z >= -600 && data.z <= 600
+        && data.facingAngle is number && data.facingAngle >= -10 && data.facingAngle <= 10
+        && data.animState is string && data.animState.size() <= 16
+        && data.animState in ['idle', 'walk', 'run', 'jump', 'fall', 'land', 'dash', 'attack']
+        && data.armorId is string && data.armorId.size() <= 24
+        && data.armorId in ['none', 'gothic_plate']
+        && data.weaponId is string && data.weaponId.size() <= 24
+        && data.weaponId in ['none', 'gothic_sword', 'silicon_blade']
+        && data.hairTone is string && data.hairTone.size() <= 16
+        && data.hairTone in ['obsidian', 'ash', 'crimson', 'ivory']
+        && data.eyeTone is string && data.eyeTone.size() <= 16
+        && data.eyeTone in ['crimson', 'cyan', 'amber', 'emerald']
+        && data.active is bool
+        && data.updatedAt is timestamp;
+    }
+
     function isValidStringList(list, maxLen) {
       return list is list
         && list.size() <= maxLen
@@ -60,26 +133,6 @@ service cloud.firestore {
       return list is list
         && list.size() <= maxLen
         && (list.size() == 0 || (list[0] is number && list[0] >= 0 && list[0] <= 999));
-    }
-
-    function isValidHeritage(heritage) {
-      return heritage is map
-        && heritage.keys().hasOnly(['father', 'mother', 'ancestry', 'traits', 'bonuses'])
-        && heritage.father is map && heritage.mother is map
-        && heritage.father.keys().hasOnly(['name', 'ancestry'])
-        && heritage.mother.keys().hasOnly(['name', 'ancestry'])
-        && heritage.father.name is string && heritage.father.name.size() <= 24
-        && heritage.mother.name is string && heritage.mother.name.size() <= 24
-        && heritage.father.ancestry in ['human', 'siliconborn', 'voidtouched', 'crimsonblood']
-        && heritage.mother.ancestry in ['human', 'siliconborn', 'voidtouched', 'crimsonblood']
-        && heritage.ancestry in ['human', 'siliconborn', 'voidtouched', 'crimsonblood']
-        && isValidStringList(heritage.traits, 4)
-        && heritage.bonuses is map
-        && heritage.bonuses.keys().hasOnly(['vitality', 'attack', 'defense', 'ether'])
-        && heritage.bonuses.vitality is number && heritage.bonuses.vitality >= -50 && heritage.bonuses.vitality <= 100
-        && heritage.bonuses.attack is number && heritage.bonuses.attack >= -20 && heritage.bonuses.attack <= 30
-        && heritage.bonuses.defense is number && heritage.bonuses.defense >= -20 && heritage.bonuses.defense <= 30
-        && heritage.bonuses.ether is number && heritage.bonuses.ether >= -50 && heritage.bonuses.ether <= 100;
     }
 
     function isValidCloudSave(data, userId) {
@@ -97,9 +150,8 @@ service cloud.firestore {
           'equippedWeapon', 'equippedArmor', 'equippedRelic',
           'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
           'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
-          'createdAt', 'updatedAt', 'heritage'
+          'createdAt', 'updatedAt'
         ])
-        && (!('heritage' in data.keys()) || isValidHeritage(data.heritage))
         && data.ownerId is string
         && data.ownerId.size() >= 1
         && data.ownerId.size() <= 128
@@ -139,14 +191,14 @@ service cloud.firestore {
       allow get: if isValidId(userId) && isOwner(userId);
       allow list: if false;
 
-      allow create: if isVerified()
+      allow create: if isSignedIn()
         && isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time;
 
-      allow update: if isVerified()
+      allow update: if isSignedIn()
         && isValidId(userId)
         && isOwner(userId)
         && isValidUserProfile(incoming(), userId)
@@ -155,7 +207,48 @@ service cloud.firestore {
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
 
-      allow delete: if isVerified() && isValidId(userId) && isOwner(userId);
+      allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
+
+      match /characters/{slotId} {
+        allow get: if isValidId(userId)
+          && isValidId(slotId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow list: if isValidId(userId)
+          && isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(slotId)
+          && isOwner(userId)
+          && isValidCharacterSlot(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+
+        allow update: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(slotId)
+          && isOwner(userId)
+          && isValidCharacterSlot(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().slotIndex == existing().slotIndex
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId))
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'hairTone', 'eyeTone', 'region', 'armorId', 'weaponId',
+            'level', 'xp', 'slimesDefeated', 'posX', 'posY', 'posZ', 'updatedAt'
+          ]);
+
+        allow delete: if isSignedIn()
+          && isValidId(userId)
+          && isValidId(slotId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+      }
 
       match /saves/{slotId} {
         allow get: if isValidId(userId)
@@ -167,7 +260,7 @@ service cloud.firestore {
           && isOwner(userId)
           && resource.data.ownerId == request.auth.uid;
 
-        allow create: if isVerified()
+        allow create: if isSignedIn()
           && isValidId(userId)
           && isValidId(slotId)
           && isOwner(userId)
@@ -176,7 +269,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId));
 
-        allow update: if isVerified()
+        allow update: if isSignedIn()
           && isValidId(userId)
           && isValidId(slotId)
           && isOwner(userId)
@@ -191,15 +284,41 @@ service cloud.firestore {
             'equippedWeapon', 'equippedArmor', 'equippedRelic',
             'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
             'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
-            'updatedAt', 'heritage'
+            'updatedAt'
           ]);
 
-        allow delete: if isVerified()
+        allow delete: if isSignedIn()
           && isValidId(userId)
           && isValidId(slotId)
           && isOwner(userId)
           && exists(/databases/$(database)/documents/users/$(userId));
       }
+    }
+
+    // Shared Online Multiplayer World Presence (Zero PII — live player avatars in same world)
+    match /world_presence/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if isSignedIn() && resource.data.active == true;
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidWorldPresence(incoming(), userId)
+        && incoming().updatedAt == request.time;
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidWorldPresence(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'characterName', 'region', 'x', 'y', 'z', 'facingAngle',
+          'animState', 'armorId', 'weaponId', 'hairTone', 'eyeTone',
+          'active', 'updatedAt'
+        ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && isOwner(userId);
     }
   }
 }
