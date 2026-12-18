@@ -434,7 +434,20 @@ export default function App() {
     setPhase('worldmap');
   };
 
-  const handleContinueCharacter = (slot: CharacterSlotData) => {
+  const handleContinueCharacter = async (slot: CharacterSlotData) => {
+    if (user && !guestMode) {
+      try {
+        await publishWorldPresence(user.uid, slot.slotIndex, {
+          characterName: slot.name, region: slot.region, location: 'overworld',
+          x: slot.posX, y: slot.posY, z: slot.posZ, facingAngle: 0, animState: 'idle',
+          armorId: slot.armorId, weaponId: slot.weaponId,
+          hairTone: slot.hairTone, eyeTone: slot.eyeTone,
+        });
+      } catch (error) {
+        window.alert(error instanceof Error ? error.message : 'Não foi possível conectar este personagem.');
+        return;
+      }
+    }
     setActiveSlot(slot);
     engineRef.current?.loadCharacterIntoWorld(slot, false);
     publishJoinArrival(slot);
@@ -457,7 +470,7 @@ export default function App() {
     }
   };
 
-  const handleEmbarkRegion = (regionId: RegionId) => {
+  const handleEmbarkRegion = async (regionId: RegionId) => {
     const base = activeSlot;
     if (!base) return;
     const reg = REGIONS[regionId];
@@ -468,6 +481,19 @@ export default function App() {
       posY: 0,
       posZ: reg.spawnZ,
     };
+    if (user && !guestMode) {
+      try {
+        await publishWorldPresence(user.uid, updated.slotIndex, {
+          characterName: updated.name, region: updated.region, location: 'overworld',
+          x: updated.posX, y: updated.posY, z: updated.posZ, facingAngle: 0, animState: 'idle',
+          armorId: updated.armorId, weaponId: updated.weaponId,
+          hairTone: updated.hairTone, eyeTone: updated.eyeTone,
+        });
+      } catch (error) {
+        window.alert(error instanceof Error ? error.message : 'Não foi possível conectar este personagem.');
+        return;
+      }
+    }
     setActiveSlot(updated);
     const nextSlots = [...slots];
     nextSlots[updated.slotIndex] = updated;
