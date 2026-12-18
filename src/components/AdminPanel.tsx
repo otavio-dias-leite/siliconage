@@ -3,8 +3,8 @@ import { loadAdminWorldConfig, saveAdminWorldConfig, type AdminWorldConfig } fro
 import type { WorldSpriteAsset } from '../game/WorldContentSystem';
 
 const empty: AdminWorldConfig = { worldName: 'Silicon Age', monsters: [], dialogues: {}, terrain: [], assets: [] };
-type Area = 'sprites' | 'monsters' | 'dialogues' | 'terrain';
-const areas: Area[] = ['sprites', 'monsters', 'dialogues', 'terrain'];
+type Area = 'sprites' | 'dialogues' | 'terrain';
+const areas: Area[] = ['sprites', 'dialogues', 'terrain'];
 const regions = ['meadow', 'magma', 'mountains', 'beach'] as const;
 const locations = ['overworld', 'tavern', 'blacksmith', 'alchemist', 'house'] as const;
 
@@ -137,7 +137,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
         <div><p className="text-xs tracking-[.3em] text-red-300">SILICON AGE / ROOT ACCESS</p><h2 className="text-3xl font-black">World Engine</h2><p className="mt-1 text-xs text-stone-400">Conteúdo global publicado em tempo real para todos os jogadores.</p></div>
         <button onClick={onClose} className="ink-button rounded-lg px-4 py-2">Fechar</button>
       </header>
-      <nav className="mt-6 flex flex-wrap gap-2">{areas.map(item => <button key={item} onClick={() => changeArea(item)} className={`rounded-lg px-4 py-2 text-xs font-bold uppercase ${area === item ? 'bg-red-800 text-white' : 'ink-button text-stone-300'}`}>{item === 'sprites' ? 'Sprites & entidades' : item === 'monsters' ? 'Monstros (JSON)' : item === 'dialogues' ? 'Diálogos (JSON)' : 'Terreno (JSON)'}</button>)}</nav>
+      <nav className="mt-6 flex flex-wrap gap-2">{areas.map(item => <button key={item} onClick={() => changeArea(item)} className={`rounded-lg px-4 py-2 text-xs font-bold uppercase ${area === item ? 'bg-red-800 text-white' : 'ink-button text-stone-300'}`}>{item === 'sprites' ? 'Sprites & entidades' : item === 'dialogues' ? 'Diálogos (JSON)' : 'Terreno (JSON)'}</button>)}</nav>
 
       {area === 'sprites' ? <div className="mt-5 grid gap-5 lg:grid-cols-[250px_minmax(0,1fr)]">
         <aside className="rounded-xl border border-white/10 bg-black/25 p-3">
@@ -170,7 +170,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
           </div>
           <aside className="space-y-3"><SpriteSheetPreview asset={selected} /><div className="rounded-xl border border-white/10 bg-black/20 p-3 text-[11px] text-stone-400"><b className="mb-1 block text-stone-200">Publicação automática</b>Ao salvar, a entidade aparece no mundo para todos os jogadores conectados, na região e coordenadas definidas.</div></aside>
         </section> : <div className="flex min-h-64 items-center justify-center rounded-xl border border-dashed border-white/10 text-sm text-stone-500">Selecione ou crie uma entidade para editar.</div>}
-      </div> : <div className="mt-5"><div className="mb-2 flex items-center justify-between"><label className="text-sm font-bold">Dados JSON</label><button onClick={() => { try { const value = JSON.parse(raw); if (area === 'dialogues') setRaw(JSON.stringify({ ...value, npc_guard: 'Novo diálogo...' }, null, 2)); else setRaw(JSON.stringify([...value, area === 'monsters' ? { id: crypto.randomUUID(), name: 'Novo monstro', region: 'meadow', x: 0, z: 0, level: 1 } : { id: crypto.randomUUID(), region: 'meadow', x: 0, z: 0, radius: 4, type: 'corruption', height: 1 }], null, 2)); } catch { setMessage('JSON inválido.'); } }} className="ink-button rounded px-3 py-1.5 text-xs">+ Adicionar</button></div><textarea value={raw} onChange={event => setRaw(event.target.value)} spellCheck={false} aria-label={`Dados de ${area}`} className="min-h-[420px] w-full rounded-lg border border-red-900/60 bg-[#08080b] p-4 font-mono text-xs text-emerald-200 outline-none focus:border-red-500" /></div>}
+      </div> : <div className="mt-5"><div className="mb-2 flex items-center justify-between"><label className="text-sm font-bold">Dados JSON</label><button onClick={() => { try { const value = JSON.parse(raw); if (area === 'dialogues') setRaw(JSON.stringify({ ...value, npc_guard: 'Novo diálogo...' }, null, 2)); else setRaw(JSON.stringify([...value, { id: crypto.randomUUID(), region: 'meadow', x: 0, z: 0, radius: 4, type: 'corruption', height: 1 }], null, 2)); } catch { setMessage('JSON inválido.'); } }} className="ink-button rounded px-3 py-1.5 text-xs">+ Adicionar</button></div><textarea value={raw} onChange={event => setRaw(event.target.value)} spellCheck={false} aria-label={`Dados de ${area}`} className="min-h-[420px] w-full rounded-lg border border-red-900/60 bg-[#08080b] p-4 font-mono text-xs text-emerald-200 outline-none focus:border-red-500" /></div>}
 
       <footer className="mt-5 flex flex-wrap items-center gap-3 border-t border-white/10 pt-4"><button disabled={busy || saving} onClick={save} className="ink-cta rounded-lg px-5 py-2.5 text-sm font-bold disabled:opacity-50">{saving ? 'Publicando…' : 'Salvar e publicar no mundo'}</button><span role="status" className="text-xs text-stone-400">{busy ? 'Carregando…' : message}</span></footer>
     </div>
