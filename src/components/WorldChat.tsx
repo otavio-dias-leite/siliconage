@@ -89,7 +89,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
     if (!canChat || sending) return;
     const now = Date.now();
     if (!canSendChat(lastSentAtRef.current, now)) {
-      setError('Aguarde um instante antes de enviar outra mensagem.');
+      setError('Aguarde.');
       return;
     }
     const text = sanitizeChatText(draft);
@@ -124,7 +124,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
     } catch (err) {
       setMessages((prev) => prev.filter((m) => m.id !== clientMessageId));
       setDraft((d) => d || text);
-      setError(err instanceof Error ? err.message : 'Não foi possível enviar a mensagem.');
+      setError(err instanceof Error ? err.message : 'Erro ao enviar.');
     } finally {
       setSending(false);
     }
@@ -139,7 +139,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
         data-testid="world-chat-open"
         className="ink-button fixed left-3 bottom-[24vmin] z-30 cursor-pointer flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-extrabold text-stone-100 shadow-lg"
       >
-        <MessageSquare className="w-3.5 h-3.5 text-amber-300" />
+        <MessageSquare className="w-3.5 h-3.5 text-white" />
         Chat
         {unread > 0 && (
           <span
@@ -156,11 +156,11 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
   return (
     <div
       data-testid="world-chat"
-      className="sa-panel fixed left-3 bottom-[24vmin] z-30 w-[min(72vw,264px)] rounded-2xl p-2.5 text-stone-100 shadow-2xl backdrop-blur-sm"
+      className="sa-panel fixed left-3 bottom-[24vmin] z-30 w-[min(72vw,264px)] sa-radius p-2.5 text-stone-100 shadow-2xl backdrop-blur-sm"
     >
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <span className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-white">
-          <MessageSquare className="w-3.5 h-3.5 text-amber-300" />
+          <MessageSquare className="w-3.5 h-3.5 text-white" />
           Chat
         </span>
         <div className="flex items-center gap-1">
@@ -177,7 +177,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
               aria-pressed={scope === tab.id}
               data-active={scope === tab.id}
               title={tab.id === 'global' ? 'Mensagens de todo o mundo' : `Só quem está em ${regionLabel}`}
-              className="sa-tab cursor-pointer max-w-[84px] truncate px-2 py-0.5 rounded-full text-[10px] font-extrabold"
+              className="sa-tab cursor-pointer whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-extrabold"
             >
               {tab.label}
             </button>
@@ -186,7 +186,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
             type="button"
             onClick={() => setOpen(false)}
             aria-label="Fechar chat"
-            className="ink-button cursor-pointer p-1 rounded-lg text-stone-300 hover:text-white"
+            className="ink-button cursor-pointer p-1 sa-radius text-stone-300 hover:text-white"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -196,7 +196,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
       <div
         ref={listRef}
         data-testid="world-chat-messages"
-        className="sa-scroll mt-2 max-h-36 overflow-y-auto rounded-xl bg-stone-950/80 border border-stone-800 p-2 space-y-1"
+        className="sa-scroll mt-2 max-h-36 overflow-y-auto sa-radius bg-stone-950/80 border border-stone-800 p-2 space-y-1"
       >
         {visible.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-1 py-2 text-center">
@@ -205,8 +205,8 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
               {canChat
                 ? scope === 'global'
                   ? 'Sem mensagens.'
-                  : `Silêncio em ${regionLabel}… puxe assunto com quem está por aqui!`
-                : 'Entre online para ler e enviar mensagens.'}
+                  : 'Sem mensagens.'
+                : 'Chat online.'}
             </p>
           </div>
         ) : (
@@ -215,10 +215,10 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
             return (
               <p
                 key={m.id}
-                className={`text-[11px] leading-snug break-words rounded-lg px-1.5 py-1 ${mine ? 'bg-red-950/60 border border-red-900/70' : ''}`}
+                className={`text-[11px] leading-snug break-words sa-radius px-1.5 py-1 ${mine ? 'bg-red-950/60 border border-red-900/70' : ''}`}
               >
                 <span className="text-stone-500 font-tabular">{formatTime(m.createdAtMs)}</span>{' '}
-                <span className={mine ? 'font-extrabold text-amber-300' : 'font-extrabold text-cyan-300'}>
+                <span className={mine ? 'font-extrabold text-white' : 'font-extrabold text-stone-100'}>
                   {m.characterName}
                   {mine ? ' (você)' : ''}
                 </span>
@@ -231,7 +231,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
       </div>
 
       {error && (
-        <p role="alert" className="mt-1.5 rounded-lg border border-red-800 bg-red-950/70 px-2 py-1 text-[10px] font-bold text-red-200">
+        <p role="alert" className="mt-1.5 sa-radius border border-red-800 bg-red-950/70 px-2 py-1 text-[10px] font-bold text-red-200">
           {error}
         </p>
       )}
@@ -263,11 +263,6 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
           <Send className="w-3.5 h-3.5" />
         </button>
       </form>
-      {draft.length > 0 && (
-        <p className="mt-1 text-right text-[9px] text-stone-500 font-tabular">
-          {draft.length}/{CHAT_MAX_TEXT_LENGTH}
-        </p>
-      )}
     </div>
   );
 }

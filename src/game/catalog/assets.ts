@@ -158,8 +158,8 @@ const DIRECTIONS: Direction8[] = ['S', 'SE', 'E', 'NE', 'N', 'NW', 'W', 'SW'];
 
 /**
  * Player jogável = base sem nada (manequim aprovado pelo Otávio).
- * Sheet `basefirered`: 8 direções x 8 frames de caminhada numa imagem
- * só (vista top-down 3/4 estilo FireRed), célula 256, eixos
+ * Sheet `basehorizonte`: 8 direções x 8 frames de caminhada numa imagem
+ * só (vista de horizonte), célula 256, eixos
  * sincronizados por scripts/build-base-firered-sheet.py.
  * Linhas: S baixo / SE baixo-direita / E direita / NE cima-direita /
  * N cima / NW cima-esquerda / W esquerda / SW baixo-esquerda.
@@ -178,7 +178,7 @@ const PLAYER_FIRERED_ROWS: Record<Direction8, number> = {
 
 /** Frame parado mais neutro de cada direção (pés juntos) na folha 8x8. */
 export const PLAYER_IDLE_COL: Record<Direction8, number> = {
-  S: 2, SE: 0, E: 0, NE: 0, N: 3, NW: 4, W: 0, SW: 5,
+  S: 2, SE: 0, E: 0, NE: 0, N: 2, NW: 4, W: 0, SW: 5,
 };
 
 function walkFramesForSheet(sheet: string): Record<Direction8, SpriteRef[]> {
@@ -202,7 +202,7 @@ export const PLAYER_WALK_FRAMES: Record<Direction8, SpriteRef[]> =
     DIRECTIONS.map((dir) => [
       dir,
       Array.from({ length: 8 }, (_, col) => ({
-        sheet: 'basefirered', cols: 8, rows: 8, col, row: PLAYER_FIRERED_ROWS[dir],
+        sheet: 'basehorizonte', cols: 8, rows: 8, col, row: PLAYER_FIRERED_ROWS[dir],
       })),
     ]),
   ) as Record<Direction8, SpriteRef[]>;

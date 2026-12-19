@@ -80,8 +80,8 @@ olhos, boca, cabelo, cor de pele e roupas.
 
 ## Câmera
 
-Vista de horizonte por padrão (vendo o horizonte do campo). Ao andar
-para cima (norte/W), a câmera transiciona suave para top-down 3/4
-estilo Pokémon FireRed (alta, levemente de frente — nunca full de
-cima, sprite sempre em pé); ao parar ou voltar, retorna ao horizonte.
-Sem botões de câmera, sem zoom, sem girar com o mouse.
+Vista de horizonte sempre, inclusive andando para cima (não muda para
+top-down). Tileset top-down estilo FireRed fica guardado, sem usar.
+Sem botões de câmera, sem zoom, sem girar com o mouse. Câmera e
+animação são independentes: nenhuma muda a outra.
+Publicar só quando o Otávio mandar explicitamente.

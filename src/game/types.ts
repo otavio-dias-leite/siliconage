@@ -19,7 +19,7 @@ export type ChibiAnimState =
   | 'dash'
   | 'attack';
 
-export type CameraMode = 'first' | 'third' | 'tactical' | 'topdown' | 'firered';
+export type CameraMode = 'first' | 'third' | 'tactical' | 'topdown' | 'horizon';
 
 export type RegionId = 'meadow' | 'magma' | 'mountains' | 'beach';
 

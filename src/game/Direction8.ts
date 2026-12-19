@@ -126,3 +126,24 @@ export function walkFrame3Index(gaitPhase: number): number {
 export function walkFrame8Index(gaitPhase: number): number {
   return walkFrameIndex(gaitPhase, 8);
 }
+
+/**
+ * Direção com histerese: mantém a direção anterior até o ângulo passar
+ * da borda do setor por `marginRad` — andar na diagonal limítrofe não
+ * pisca entre duas direções a cada frame. Transição continua rápida
+ * (margem pequena, ~4°), só estável.
+ */
+export function direction8WithHysteresis(
+  facingAngle: number,
+  cameraYaw: number,
+  previous: Direction8 | null,
+  marginRad = 0.07,
+): Direction8 {
+  const next = direction8FromAngle(facingAngle, cameraYaw);
+  if (!previous || previous === next) return next;
+  const rel = normalizeAngle8(facingAngle - cameraYaw);
+  const prevCenter = angleForDirection8(previous);
+  const distFromPrev = Math.abs(normalizeAngle8(rel - prevCenter));
+  // Só troca quando saiu do setor anterior + margem.
+  return distFromPrev > SECTOR / 2 + marginRad ? next : previous;
+}

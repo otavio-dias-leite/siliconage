@@ -4,6 +4,7 @@ import {
   DIRECTIONS8,
   angleForDirection8,
   direction8FromAngle,
+  direction8WithHysteresis,
   isMirroredDirection8,
   mirrorDirection8,
   topDownYawForDirection8,
@@ -87,4 +88,14 @@ test('ciclo 1x3 passo/meio/passo/meio sem pular o meio', () => {
   assert.equal(walkFrame3Index((3 * Math.PI) / 2), 1);
   assert.equal(walkFrame3Index(2 * Math.PI), 0);
   assert.equal(walkFrame3Index(-Math.PI / 2), 1);
+});
+
+test('histerese de direção não pisca na borda do setor', () => {
+  const border = Math.PI / 8; // borda S/SE
+  // Logo além da borda: mantém S.
+  assert.equal(direction8WithHysteresis(border + 0.03, 0, 'S'), 'S');
+  // Bem além da borda + margem: troca para SE.
+  assert.equal(direction8WithHysteresis(border + 0.12, 0, 'S'), 'SE');
+  // Sem anterior: direção direta.
+  assert.equal(direction8WithHysteresis(border + 0.03, 0, null), 'SE');
 });

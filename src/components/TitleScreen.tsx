@@ -1,4 +1,5 @@
 import { LogOut, Play, Settings, Shield } from 'lucide-react';
+import { SaButton } from './ui';
 
 interface TitleScreenProps {
   onPlay: () => void;
@@ -31,9 +32,9 @@ export function TitleScreen({
       <div className="flex items-start justify-between">
         <div />
         {accountLabel && (
-          <div className="ink-panel relative flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs text-stone-200">
-            <span className="h-2 w-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
-            <span className="text-emerald-300 font-bold">{accountLabel}</span>
+          <div className="sa-panel relative flex items-center gap-2 px-3.5 py-2 text-xs text-stone-200">
+            <span className="h-2 w-2 rounded-full bg-red-500" />
+            <span className="text-white font-bold">{accountLabel}</span>
           </div>
         )}
       </div>
@@ -49,34 +50,21 @@ export function TitleScreen({
           aria-label="Menu Principal"
           className="sa-fade-up mt-6 flex flex-col gap-3 w-full max-w-xs" style={{ animationDelay: '260ms' }}
         >
-          <button
-            type="button"
-            data-start="true"
-            onClick={onPlay}
-            className="ink-cta cursor-pointer flex items-center justify-center gap-2.5 px-6 py-3.5 rounded-2xl text-base font-extrabold tracking-wider uppercase text-white"
-          >
+          <SaButton variant="primary" data-start="true" onClick={onPlay}>
             <Play className="w-5 h-5 fill-current" />
             Jogar
-          </button>
+          </SaButton>
 
-          {isAdmin && <button type="button" onClick={onOpenAdmin} className="ink-button cursor-pointer flex items-center justify-center gap-2.5 px-6 py-3 rounded-2xl text-sm font-bold tracking-wider uppercase text-red-200 border border-red-700/60"><Shield className="w-4 h-4" /> Admin / World Editor</button>}
-          <button
-            type="button"
-            onClick={onOpenOptions}
-            className="ink-button cursor-pointer flex items-center justify-center gap-2.5 px-6 py-3 rounded-2xl text-sm font-bold tracking-wider uppercase text-stone-100"
-          >
+          {isAdmin && <SaButton onClick={onOpenAdmin}><Shield className="w-4 h-4" /> Admin</SaButton>}
+          <SaButton onClick={onOpenOptions}>
             <Settings className="w-4 h-4" />
             Opções
-          </button>
+          </SaButton>
 
-          <button
-            type="button"
-            onClick={onExit}
-            className="ink-button cursor-pointer flex items-center justify-center gap-2.5 px-6 py-3 rounded-2xl text-sm font-bold tracking-wider uppercase text-stone-300 hover:text-red-300"
-          >
+          <SaButton onClick={onExit}>
             <LogOut className="w-4 h-4" />
             Sair
-          </button>
+          </SaButton>
         </nav>
       </div>
 

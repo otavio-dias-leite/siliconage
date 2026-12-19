@@ -87,7 +87,7 @@ test('armas são hand-item com grip, nunca equipment (correção do Otávio)', (
   assert.equal(getAsset('weapon.espada')?.kind, 'hand-item');
 });
 
-test('player jogável = base sem nada 8x8 FireRed: 8 direções x 8 frames', () => {
+test('player jogável = base sem nada 8x8 horizonte: 8 direções x 8 frames', () => {
   const player = getAsset('player.base-sem-nada');
   assert.ok(player);
   assert.equal(player.kind, 'player');
@@ -97,7 +97,7 @@ test('player jogável = base sem nada 8x8 FireRed: 8 direções x 8 frames', () 
     assert.ok(player.topDownDirections?.[dir], `player sem topDown ${dir}`);
     const frames = PLAYER_WALK_FRAMES[dir];
     assert.equal(frames.length, 8, `${dir}: 8 frames`);
-    assert.ok(frames.every((f) => f.sheet === 'basefirered'), `${dir}: sheet`);
+    assert.ok(frames.every((f) => f.sheet === 'basehorizonte'), `${dir}: sheet`);
     assert.ok(frames.every((f) => f.cols === 8 && f.rows === 8), `${dir}: grade 8x8`);
     assert.ok(frames.every(inGrid), `${dir}: frame fora da grade`);
     assert.deepEqual(frames.map((f) => f.col), [0, 1, 2, 3, 4, 5, 6, 7], `${dir}: colunas`);
@@ -114,7 +114,7 @@ test('camisa/calça registrada como camada de roupa nos mesmos eixos', () => {
   for (const dir of DIRECTIONS) {
     const frames = BASE_MANNEQUIN_WALK_FRAMES[dir];
     assert.equal(frames.length, 8, `${dir}: frames`);
-    assert.ok(frames.every((f) => f.sheet === 'basefirered'), `${dir}: sheet`);
+    assert.ok(frames.every((f) => f.sheet === 'basehorizonte'), `${dir}: sheet`);
     assert.ok(frames.every((f) => f.cols === 8 && f.rows === 8), `${dir}: grade 8x8`);
     // mesmos eixos/linhas/flip do player jogável
     assert.deepEqual(

@@ -69,6 +69,30 @@ def main() -> None:
         x = round(col * CELL + CELL / 2 - axis_x * scale)
         y = row * CELL + BASELINE - TARGET_H
         sheet.alpha_composite(nf, (x, y))
+    # Correções do Otávio: linha de cima (N) refeita andando e
+    # centralizada; linha esquerda (W) estava sem andar — vira o flip
+    # da direita (E), que anda, mantendo eixo simétrico.
+    cima = Image.open(
+        pathlib.Path.home() / "workspace/topdown-cima-8frames-centralizado-transparente.png"
+    ).convert("RGBA")
+    ccw = cima.width // 8
+    for col in range(8):
+        cell = cima.crop((col * ccw, 0, (col + 1) * ccw, cima.height))
+        frame = cell.crop(cell.getchannel("A").getbbox())
+        head = frame.crop(
+            (0, 0, frame.width, max(1, round(frame.height * 0.42)))
+        ).getchannel("A").getbbox()
+        axis_x = (head[0] + head[2]) / 2 if head else frame.width / 2
+        scale = TARGET_H / frame.height
+        nf = frame.resize((round(frame.width * scale), TARGET_H), Image.LANCZOS)
+        blank = Image.new("RGBA", (CELL, CELL), (0, 0, 0, 0))
+        blank.alpha_composite(
+            nf, (round(CELL / 2 - axis_x * scale), BASELINE - TARGET_H)
+        )
+        sheet.paste(blank, (col * CELL, 4 * CELL))
+    for col in range(8):
+        east = sheet.crop((col * CELL, 2 * CELL, (col + 1) * CELL, 3 * CELL))
+        sheet.paste(east.transpose(Image.FLIP_LEFT_RIGHT), (col * CELL, 6 * CELL))
     sheet.save(pathlib.Path.home() / "workspace/base-firered-8x8-processada.png")
 
     buf = io.BytesIO()

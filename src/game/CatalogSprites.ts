@@ -4,7 +4,7 @@ import equipmentSheet from '../assets/images/grande/equipment';
 import establishmentsSheet from '../assets/images/grande/establishments';
 import groundSheet from '../assets/images/grande/ground';
 import npcsSheet from '../assets/images/grande/npcs';
-import baseFireRedSheet from '../assets/images/grande/basefirered';
+import baseHorizonteSheet from '../assets/images/grande/basehorizonte';
 import propsSheet from '../assets/images/grande/props';
 import slimesSheet from '../assets/images/grande/slimes';
 import vehiclesSheet from '../assets/images/grande/vehicles';
@@ -242,7 +242,7 @@ const SHEET_DATA_URIS: Record<string, string> = {
   establishments: establishmentsSheet,
   ground: groundSheet,
   npcs: npcsSheet,
-  basefirered: baseFireRedSheet,
+  basehorizonte: baseHorizonteSheet,
   props: propsSheet,
   slimes: slimesSheet,
   vehicles: vehiclesSheet,
@@ -256,6 +256,8 @@ const SHEET_DATA_URIS: Record<string, string> = {
 const LAZY_SHEETS: Record<string, () => Promise<{ default: string }>> = {
   playerbase: () => import('../assets/images/grande/playerbase'),
   basemanequim: () => import('../assets/images/grande/basemanequim'),
+  // Top-down FireRed guardado, sem usar (câmera é horizonte sempre).
+  basefirered: () => import('../assets/images/grande/basefirered'),
 };
 
 function sheetImage(sheet: string): HTMLImageElement | null {

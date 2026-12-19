@@ -11,6 +11,7 @@ import type { AlphaCreationChoices } from './components/SchoolPicker';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { OptionsModal } from './components/OptionsModal';
 import { TitleScreen } from './components/TitleScreen';
+import { SaButton, SaPanel, SaTitle } from './components/ui';
 import { WorldChat } from './components/WorldChat';
 import { WorldMapScreen } from './components/WorldMapScreen';
 import {
@@ -97,7 +98,7 @@ const INITIAL_HUD: HudState = {
   pointerLocked: false,
   animState: 'idle',
   direction: 'S',
-  cameraMode: 'firered',
+  cameraMode: 'horizon',
   armorId: 'none',
   weaponId: 'gothic_sword',
   ownedItems: ['none', 'gothic_sword'],
@@ -153,6 +154,8 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [guestMode, setGuestMode] = useState(false);
   const [slots, setSlots] = useState<Array<CharacterSlotData | null>>([null, null, null, null]);
+  // Último slot jogado: sair p/ seleção volta nele, não reseta p/ o 1.
+  const [lastSlotIndex, setLastSlotIndex] = useState(0);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [slotsLoadError, setSlotsLoadError] = useState<string | null>(null);
   const [activeSlot, setActiveSlot] = useState<CharacterSlotData | null>(null);
@@ -614,6 +617,7 @@ export default function App() {
     }
     presenceConflictRef.current = false;
     setActiveSlot(slot);
+    setLastSlotIndex(slot.slotIndex);
     engineRef.current?.loadCharacterIntoWorld(slot, false);
     publishJoinArrival(slot);
   };
@@ -767,6 +771,7 @@ export default function App() {
           isOnline={Boolean(user && !guestMode)}
           onBack={() => setPhase('title')}
           enteringWorld={enteringWorld}
+          initialSlotIndex={lastSlotIndex}
           onContinueCharacter={handleContinueCharacter}
           onCreateCharacter={handleCreateCharacter}
           onOpenWorldMapForSlot={handleOpenMapForSlot}
@@ -849,46 +854,30 @@ export default function App() {
 
       {phase === 'paused' && (
         <div
-          className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4"
+          className="sa-backdrop fixed inset-0 z-40 flex items-center justify-center p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Jogo Pausado"
         >
-          <div className="ink-panel w-full max-w-xs rounded-xl p-6 text-center text-stone-100">
-            <h2 className="text-xl font-extrabold uppercase tracking-wider text-white">
-              Pausado
-            </h2>
+          <SaPanel className="w-full max-w-xs text-center">
+            <SaTitle>Pausado</SaTitle>
             <div className="mt-5 flex flex-col gap-2.5">
-              <button
+              <SaButton
                 type="button"
                 onClick={() => setPhase('playing')}
-                className="ink-cta cursor-pointer py-2.5 rounded text-sm font-extrabold uppercase text-white"
-              >
-                Continuar
-              </button>
-              <button
+                variant="primary" className="w-full">Continuar</SaButton>
+              <SaButton
                 type="button"
                 onClick={() => setOptionsOpen(true)}
-                className="ink-button cursor-pointer py-2.5 rounded text-xs font-bold uppercase text-stone-200"
-              >
-                Opções
-              </button>
-              <button
-                type="button"
-                onClick={() => { void handleLeavePersona('characters'); }}
-                className="ink-button cursor-pointer py-2.5 rounded text-xs font-bold uppercase text-stone-300"
-              >
+                className="w-full">Opções</SaButton>
+              <SaButton className="w-full" onClick={() => { void handleLeavePersona('characters'); }}>
                 Trocar Personagem
-              </button>
-              <button
-                type="button"
-                onClick={() => { void handleLeavePersona('title'); }}
-                className="ink-button cursor-pointer py-2.5 rounded text-xs font-bold uppercase text-red-300"
-              >
+              </SaButton>
+              <SaButton className="w-full" onClick={() => { void handleLeavePersona('title'); }}>
                 Menu Inicial
-              </button>
+              </SaButton>
             </div>
-          </div>
+          </SaPanel>
         </div>
       )}
 
@@ -897,16 +886,10 @@ export default function App() {
           className="fixed inset-0 z-40 flex items-center justify-center bg-[#121018]/95 p-6"
           data-testid="exited-screen"
         >
-          <div className="ink-panel max-w-sm w-full rounded-xl p-7 text-center text-stone-100">
-            <h2 className="text-2xl font-extrabold text-white">Silicon Age</h2>
-            <button
-              type="button"
-              onClick={() => setPhase('title')}
-              className="ink-cta mt-6 cursor-pointer px-6 py-3 rounded text-xs font-extrabold uppercase tracking-wider text-white"
-            >
-              Voltar
-            </button>
-          </div>
+          <SaPanel className="w-full max-w-sm text-center">
+            <SaTitle>Silicon Age</SaTitle>
+            <SaButton variant="primary" className="mt-5 w-full" onClick={() => setPhase('title')}>Voltar</SaButton>
+          </SaPanel>
         </div>
       )}
 
@@ -915,7 +898,7 @@ export default function App() {
       <OptionsModal
         open={optionsOpen}
         muted={hud.muted}
-        accountEmail={user?.email || (guestMode ? 'Modo Visitante (Local)' : null)}
+        accountEmail={user?.email || (guestMode ? 'Visitante' : null)}
         onClose={() => setOptionsOpen(false)}
         onToggleMute={() => engineRef.current?.toggleMute()}
         onSignOut={handleSignOut}

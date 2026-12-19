@@ -4,6 +4,7 @@ import { MeadowAudio } from './Audio';
 import { beaconPrompt, nextBeaconColor } from './Beacon';
 import {
   DASH_COOLDOWN,
+  GAIT_RAD_PER_UNIT,
   createInitialPlayerState,
   groundHeightAt,
   normalizeAngle,
@@ -13,10 +14,12 @@ import {
 import { buildContinentWorld, type ContinentWorld } from './ContinentWorld';
 import { ARMOR_SHOP_PRICE, HELD_ITEMS } from './ItemCatalog';
 import {
-  createLayeredChibiActor,
   loadSharedLayeredAtlas,
   type LayeredChibiActor,
 } from './LayeredChibiActor';
+// Estrutura 3D: player e outros players são o personagem base 3D chibi SD
+// rigado. O ator 2D em camadas fica guardado no código, sem render principal.
+import { createChibi3DActor } from './Chibi3DActor';
 import { createNpcWorldSystem, type NpcWorldSystem } from './NpcSystem';
 import { createSlimeWorldSystem, type SlimeWorldSystem } from './SlimeSystem';
 import {
@@ -51,6 +54,8 @@ import {
 } from './Groups';
 import { tickSurvival, eatMeat } from './alpha/survival';
 import { isEmptyNatureStage } from './WorldStage';
+import { direction8WithHysteresis } from './Direction8';
+import { criticallyDamped, damp, dampFactor, movingWithHysteresis } from './Smoothing';
 import {
   createNatureGround,
   NATURE_FOG_HEX,
@@ -123,6 +128,7 @@ interface RemoteActorEntry {
   velX: number;
   velZ: number;
   lastTargetChangeMs: number;
+  lastDirection: SpriteDirection;
 }
 
 /** Remote avatars are hidden/removed if no presence update arrives for this long. */
@@ -135,12 +141,11 @@ const CAMERA_MODE_TARGETS: Record<CameraMode, { dist: number; pitch: number }> =
   third: { dist: 11.2, pitch: 0.28 },
   tactical: { dist: 23.5, pitch: 0.88 },
   topdown: { dist: 30, pitch: 1.38 },
-  // Padrão do Otávio: vista de horizonte; ao andar para cima (norte),
-  // transiciona p/ top-down 3/4 estilo FireRed (nunca full de cima).
-  firered: { dist: 11.2, pitch: 0.28 },
+  // Padrão do Otávio: vista de horizonte sempre, inclusive andando
+  // para cima. Tileset top-down fica guardado, sem usar.
+  horizon: { dist: 11.2, pitch: 0.28 },
 };
 const CAMERA_HORIZON = { dist: 11.2, pitch: 0.28 };
-const CAMERA_TOPDOWN_FIRERED = { dist: 17, pitch: 1.02 };
 
 /**
  * Iluminação/fog por região (polimento): cada bioma tem clima próprio e
@@ -304,7 +309,7 @@ export class SiliconAgeEngine {
   private hungerWarned = false;
 
   // Camera state
-  private cameraMode: CameraMode = 'firered';
+  private cameraMode: CameraMode = 'horizon';
   private cameraYaw = 0;
   private targetCameraYaw = 0;
   private cameraDist = CAMERA_HORIZON.dist;
@@ -316,6 +321,8 @@ export class SiliconAgeEngine {
   private mouseSensitivity = 1.0;
   private pointerLocked = false;
   private camLookTarget = new THREE.Vector3(0, 2.0, 12.5);
+  private camVel = new THREE.Vector3();
+  private physicsAccum = 0;
   private camShakeTrauma = 0;
 
   // Input state
@@ -463,7 +470,7 @@ export class SiliconAgeEngine {
     this.decorations = createDecorationWorldSystem(this.textures.contactShadow);
     if (!emptyStage) this.scene.add(this.decorations.root);
 
-    this.localActor = createLayeredChibiActor(this.textures.contactShadow);
+    this.localActor = createChibi3DActor(this.textures.contactShadow);
     this.scene.add(this.localActor.group);
 
     // Pre-allocate pooled particles
@@ -515,6 +522,7 @@ export class SiliconAgeEngine {
     this.location = 'overworld';
     this.player = createInitialPlayerState(0, 0, 0, 'overworld');
     this.camLookTarget.set(0, this.player.y + 1.4, 0);
+    this.camVel.set(0, 0, 0);
     this.localActor.update(
       this.player,
       'S',
@@ -834,23 +842,26 @@ export class SiliconAgeEngine {
       this.currentRegion = 'meadow';
       this.player = createInitialPlayerState(0, 0, 0, 'overworld');
       this.camLookTarget.set(0, this.player.y + 1.35, 0);
+    this.camVel.set(0, 0, 0);
     } else if (spawnInVehicle) {
       const interiorId = getInteriorForRegion(region.id);
       const room = INTERIORS[interiorId];
       this.location = interiorId;
       this.player = createInitialPlayerState(room.spawnX, room.spawnZ - 1.2, 0, interiorId);
       this.camLookTarget.set(this.player.x, 1.35, this.player.z);
+    this.camVel.set(0, 0, 0);
     } else {
       this.location = 'overworld';
       const sx = slot.posX > 900 ? region.spawnX : slot.posX;
       const sz = slot.posX > 900 ? region.spawnZ : slot.posZ;
       this.player = createInitialPlayerState(sx, sz, region.spawnFacing, 'overworld');
       this.camLookTarget.set(this.player.x, this.player.y + 1.35, this.player.z);
+    this.camVel.set(0, 0, 0);
     }
 
     this.cameraYaw = 0;
     this.targetCameraYaw = 0;
-    this.setCameraMode('firered');
+    this.setCameraMode('horizon');
     this.setPhase('playing');
     this.emitHud();
   }
@@ -863,6 +874,7 @@ export class SiliconAgeEngine {
       this.activeNpcId = null;
       this.player = createInitialPlayerState(0, 0, 0, 'overworld');
       this.camLookTarget.set(0, this.player.y + 1.35, 0);
+    this.camVel.set(0, 0, 0);
       this.cameraYaw = 0;
       this.targetCameraYaw = 0;
       this.setPhase('playing');
@@ -878,6 +890,7 @@ export class SiliconAgeEngine {
     this.activeNpcId = null;
     this.player = createInitialPlayerState(room.spawnX, room.spawnZ - 1.2, 0, interiorId);
     this.camLookTarget.set(this.player.x, 1.35, this.player.z);
+    this.camVel.set(0, 0, 0);
     this.cameraYaw = 0;
     this.targetCameraYaw = 0;
     this.setPhase('playing');
@@ -1220,12 +1233,14 @@ export class SiliconAgeEngine {
   }
 
   /**
-   * Câmera única do Otávio: horizonte por padrão; andando para cima
-   * (norte), sobe p/ top-down 3/4 estilo FireRed e volta ao parar.
-   * Os modos antigos ficam no código, inacessíveis nesta fase.
+   * Câmera única do Otávio: vista de horizonte sempre, inclusive
+   * andando para cima. Câmera e animação são sistemas independentes:
+   * a direção/animação do personagem não muda a câmera, e a câmera
+   * não muda a animação. Modos antigos/top-down ficam guardados no
+   * código, inacessíveis nesta fase.
    */
   public setCameraMode(_mode: CameraMode) {
-    this.cameraMode = 'firered';
+    this.cameraMode = 'horizon';
     this.cameraYaw = 0;
     this.targetCameraYaw = 0;
     this.targetCameraDist = CAMERA_HORIZON.dist;
@@ -1234,7 +1249,7 @@ export class SiliconAgeEngine {
   }
 
   public cycleCameraMode() {
-    this.setCameraMode('firered');
+    this.setCameraMode('horizon');
   }
 
   public setMouseSensitivity(val: number) {
@@ -1289,7 +1304,7 @@ export class SiliconAgeEngine {
       seen.add(remoteId);
       let entry = this.remoteActors.get(remoteId);
       if (!entry) {
-        const actor = createLayeredChibiActor(this.textures.contactShadow, rp.characterName);
+        const actor = createChibi3DActor(this.textures.contactShadow, rp.characterName);
         this.scene.add(actor.group);
         const state = createInitialPlayerState(rp.x, rp.z, rp.facingAngle, rp.location);
         state.y = rp.y;
@@ -1315,6 +1330,7 @@ export class SiliconAgeEngine {
           velX: 0,
           velZ: 0,
           lastTargetChangeMs: now,
+          lastDirection: resolveSpriteDirection(rp.facingAngle, 0),
         };
         this.remoteActors.set(remoteId, entry);
       } else {
@@ -1492,6 +1508,7 @@ export class SiliconAgeEngine {
       ? createInitialPlayerState(0, 0, 0, 'overworld')
       : createInitialPlayerState(spawn.spawnX, spawn.spawnZ, spawn.spawnFacing, 'overworld');
     this.camLookTarget.set(this.player.x, this.player.y + 1.35, this.player.z);
+    this.camVel.set(0, 0, 0);
     this.hp = this.maxHp;
     this.hunger = Math.max(this.hunger, 60);
     this.isDead = false;
@@ -1532,10 +1549,13 @@ export class SiliconAgeEngine {
     }
   }
 
+  private particlesWereActive = false;
   private updateParticles(dt: number) {
+    let anyActive = false;
     for (let i = 0; i < this.maxParticles; i++) {
       const p = this.particles[i];
       if (!p.active) continue;
+      anyActive = true;
       p.age += dt;
       if (p.age >= p.maxAge) {
         p.active = false;
@@ -1557,8 +1577,11 @@ export class SiliconAgeEngine {
       this.particleMesh.setMatrixAt(i, this._dummy.matrix);
       this.particleMesh.setColorAt(i, this._color.setHex(p.colorHex));
     }
-    this.particleMesh.instanceMatrix.needsUpdate = true;
-    if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
+    if (anyActive || this.particlesWereActive) {
+      this.particleMesh.instanceMatrix.needsUpdate = true;
+      if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
+    }
+    this.particlesWereActive = anyActive;
   }
 
   private readMovementInput(): MovementInput {
@@ -1745,30 +1768,54 @@ export class SiliconAgeEngine {
         REMOTE_EXTRAPOLATE_MAX_S,
         (now - entry.lastTargetChangeMs) / 1000,
       );
+      const prevX = entry.state.x;
+      const prevZ = entry.state.z;
       const dx = entry.targetX + entry.velX * sinceChangeS - entry.state.x;
       const dz = entry.targetZ + entry.velZ * sinceChangeS - entry.state.z;
-      const moveDist = Math.hypot(dx, dz);
-      const lerpAlpha = 1 - Math.exp(-9 * dt);
+      const lerpAlpha = dampFactor(9, dt);
       entry.state.x += dx * lerpAlpha;
       entry.state.y += (entry.targetY - entry.state.y) * lerpAlpha;
       entry.state.z += dz * lerpAlpha;
       const diff = normalizeAngle(entry.targetFacing - entry.state.facingAngle);
-      entry.state.facingAngle = normalizeAngle(entry.state.facingAngle + diff * lerpAlpha);
-      if (moveDist > 0.05) {
-        entry.state.gaitPhase = (entry.state.gaitPhase + moveDist * 2.55) % (Math.PI * 2);
-      }
-      // Separação visual: ninguém fica dentro do outro no spawn.
+      entry.state.facingAngle = normalizeAngle(
+        entry.state.facingAngle + diff * dampFactor(14, dt),
+      );
+      // Separação visual suave: empurra sem teleportar (sem tremida
+      // nem placa pulando quando os players ficam perto).
       const sepDx = entry.state.x - this.player.x;
       const sepDz = entry.state.z - this.player.z;
       const sepDist = Math.hypot(sepDx, sepDz);
       if (sameLocation && sepDist < 1.15) {
         const ang = sepDist > 0.01 ? Math.atan2(sepDx, sepDz) : entry.state.facingAngle + Math.PI;
-        entry.state.x = this.player.x + Math.sin(ang) * 1.15;
-        entry.state.z = this.player.z + Math.cos(ang) * 1.15;
+        const push = dampFactor(10, dt);
+        entry.state.x += (this.player.x + Math.sin(ang) * 1.15 - entry.state.x) * push;
+        entry.state.z += (this.player.z + Math.cos(ang) * 1.15 - entry.state.z) * push;
       }
-      const dir = resolveSpriteDirection(entry.state.facingAngle, this.cameraYaw);
+      // Passada pela distância realmente percorrida na tela.
+      const actualMoved = Math.hypot(entry.state.x - prevX, entry.state.z - prevZ);
+      if (actualMoved > 0.0005) {
+        entry.state.gaitPhase =
+          (entry.state.gaitPhase + actualMoved * GAIT_RAD_PER_UNIT) % (Math.PI * 2);
+      }
+      const remoteSpeed = dt > 0 ? actualMoved / dt : 0;
+      if (entry.state.animState === 'walk' || entry.state.animState === 'idle') {
+        entry.state.animState = movingWithHysteresis(
+          entry.state.animState === 'walk',
+          remoteSpeed,
+          0.7,
+          0.35,
+        )
+          ? 'walk'
+          : 'idle';
+      }
+      entry.lastDirection = direction8WithHysteresis(
+        entry.state.facingAngle,
+        this.cameraYaw,
+        entry.lastDirection,
+      );
       const gy = groundHeightAt(entry.state.x, entry.state.z, entry.location);
-      entry.actor.update(entry.state, dir, this.camera, gy, entry.appearance, sameLocation, { topDown: false });
+      entry.actor.setNameTagVisible(true);
+      entry.actor.update(entry.state, entry.lastDirection, this.camera, gy, entry.appearance, sameLocation, { topDown: false, dt });
     }
   }
 
@@ -1840,6 +1887,7 @@ export class SiliconAgeEngine {
           this.currentRegion = dest.region;
           this.player = createInitialPlayerState(dest.x, dest.z, dest.facing, dest.location);
           this.camLookTarget.set(this.player.x, this.player.y + 1.35, this.player.z);
+    this.camVel.set(0, 0, 0);
           this.cameraYaw = 0;
           this.targetCameraYaw = 0;
           this.onProgressChange?.(this.getCurrentCharacterSnapshot());
@@ -1879,7 +1927,9 @@ export class SiliconAgeEngine {
         // Olha um pouco à esquerda do player: ele fica à direita do menu.
         this.camera.lookAt(this.player.x - 1.7, groundY + 1.55, this.player.z - 0.6);
 
-        this.lastDirection = resolveSpriteDirection(this.player.facingAngle, this.cameraYaw);
+        this.lastDirection = direction8WithHysteresis(
+          this.player.facingAngle, this.cameraYaw, this.lastDirection,
+        );
         this.localActor.update(
           this.player,
           this.lastDirection,
@@ -1887,6 +1937,7 @@ export class SiliconAgeEngine {
           groundY,
           this.appearance,
           true,
+          { dt },
         );
         if (!isEmptyNatureStage()) {
           this.slimes.update(dt, this.elapsed, this.camera, this.player, false);
@@ -1898,14 +1949,35 @@ export class SiliconAgeEngine {
           this.player.facingAngle = normalizeAngle(this.cameraYaw + Math.PI);
         }
 
-        const events = stepPlayerPhysics(this.player, input, this.cameraYaw, dt, this.location);
+        // Física em passo fixo (120 Hz): mesma trajetória em qualquer
+        // fps, sem tremida por dt variável. Eventos agregados do frame.
+        this.physicsAccum = Math.min(this.physicsAccum + dt, 0.05);
+        const events = {
+          footstep: false, jumped: false, landed: false, dashed: false,
+          attacked: false, wrapDx: 0, wrapDz: 0,
+        };
+        const STEP = 1 / 120;
+        let firstStep = true;
+        while (this.physicsAccum >= STEP) {
+          const stepInput = firstStep
+            ? input
+            : { ...input, jumpPressed: false, dashPressed: false, attackPressed: false };
+          const ev = stepPlayerPhysics(this.player, stepInput, this.cameraYaw, STEP, this.location);
+          events.footstep ||= ev.footstep;
+          events.jumped ||= ev.jumped;
+          events.landed ||= ev.landed;
+          events.dashed ||= ev.dashed;
+          events.attacked ||= ev.attacked;
+          events.wrapDx += ev.wrapDx;
+          events.wrapDz += ev.wrapDz;
+          this.physicsAccum -= STEP;
+          firstStep = false;
+        }
 
-        // Vista: horizonte por padrão; andando para cima (norte, moveZ>0)
-        // a câmera sobe p/ top-down FireRed; parar/voltar retorna.
-        const goingUp = input.moveZ > 0.35 && !this.isDead;
-        const camTarget = goingUp ? CAMERA_TOPDOWN_FIRERED : CAMERA_HORIZON;
-        this.targetCameraDist = camTarget.dist;
-        this.targetCameraPitch = camTarget.pitch;
+        // Câmera independente da animação: horizonte sempre, a
+        // direção do personagem não altera dist/pitch/yaw.
+        this.targetCameraDist = CAMERA_HORIZON.dist;
+        this.targetCameraPitch = CAMERA_HORIZON.pitch;
         this.targetCameraYaw = 0;
 
         // Alpha 1.0 survival: fome drena; zerada, drena a vida.
@@ -2279,8 +2351,8 @@ export class SiliconAgeEngine {
           const eyeY = this.player.y + 1.56 + bobY;
           this._desiredCamPos.set(this.player.x, eyeY, this.player.z);
           if (shake > 0.001) {
-            this._desiredCamPos.x += (Math.random() - 0.5) * shake * 0.6;
-            this._desiredCamPos.y += (Math.random() - 0.5) * shake * 0.6;
+            this._desiredCamPos.x += Math.sin(this.elapsed * 61) * shake * 0.3;
+            this._desiredCamPos.y += Math.cos(this.elapsed * 53) * shake * 0.3;
           }
           const fwdX = -Math.sin(this.cameraYaw) * Math.cos(this.fpPitch);
           const fwdY = Math.sin(this.fpPitch);
@@ -2293,11 +2365,27 @@ export class SiliconAgeEngine {
           this.camera.position.copy(this._desiredCamPos);
           this.camera.lookAt(this._fpLookAt);
           this.camLookTarget.set(this.player.x, this.player.y + 1.35, this.player.z);
+    this.camVel.set(0, 0, 0);
         } else {
-          const lookX = THREE.MathUtils.damp(this.camLookTarget.x, this.player.x, 11, dt);
-          const lookY = THREE.MathUtils.damp(this.camLookTarget.y, this.player.y + 1.32, 10, dt);
-          const lookZ = THREE.MathUtils.damp(this.camLookTarget.z, this.player.z, 11, dt);
+          // Follow com mola criticamente amortecida + leve antecipação
+          // pela velocidade: personagem centralizado, sem jitter,
+          // sem balançar, independente da animação.
+          const lead = 0.1;
+          const [lookX, velX] = criticallyDamped(
+            this.camLookTarget.x, this.camVel.x,
+            this.player.x + this.player.vx * lead, 0.15, dt,
+          );
+          const [lookY, velY] = criticallyDamped(
+            this.camLookTarget.y, this.camVel.y,
+            this.player.y + 1.32, 0.2, dt,
+          );
+          const [lookZ, velZ] = criticallyDamped(
+            this.camLookTarget.z, this.camVel.z,
+            this.player.z + this.player.vz * lead, 0.15, dt,
+          );
           this.camLookTarget.set(lookX, lookY, lookZ);
+          this.camVel.set(velX, velY, velZ);
+    this.camVel.set(0, 0, 0);
 
           // In cozy interiors, clamp camera distance cleanly inside the room so back wall never clips!
           const effectiveDist =
@@ -2313,8 +2401,8 @@ export class SiliconAgeEngine {
             cz,
           );
           if (shake > 0.001) {
-            this._desiredCamPos.x += (Math.random() - 0.5) * shake;
-            this._desiredCamPos.y += (Math.random() - 0.5) * shake;
+            this._desiredCamPos.x += Math.sin(this.elapsed * 61) * shake * 0.5;
+            this._desiredCamPos.y += Math.cos(this.elapsed * 53) * shake * 0.5;
           }
           this.camera.position.copy(this._desiredCamPos);
           this.camera.lookAt(this.camLookTarget);
@@ -2324,7 +2412,9 @@ export class SiliconAgeEngine {
         this.keyLight.target.position.set(this.player.x, this.player.y, this.player.z);
 
         this.localActor.setNameTagVisible(this.cameraMode !== 'first');
-        this.lastDirection = resolveSpriteDirection(this.player.facingAngle, this.cameraYaw);
+        this.lastDirection = direction8WithHysteresis(
+          this.player.facingAngle, this.cameraYaw, this.lastDirection,
+        );
         const topDown = false; // sprite sempre em pé (FireRed), nunca deitado
         this.localActor.update(
           this.player,
@@ -2335,6 +2425,7 @@ export class SiliconAgeEngine {
           this.cameraMode !== 'first',
           {
             topDown,
+            dt,
             fallT: this.deathFallT,
             flash: Date.now() - this.lastDamageAtMs < 180,
           },
@@ -2372,6 +2463,12 @@ export class SiliconAgeEngine {
       if (this.hudEmitAccum >= emitInterval) {
         this.hudEmitAccum = 0;
         this.emitHud();
+      }
+    } else {
+      // Pausado: placas de nome fora da tela (nada vazando no menu).
+      this.localActor.setNameTagVisible(false);
+      for (const entry of this.remoteActors.values()) {
+        entry.actor.setNameTagVisible(false);
       }
     }
 

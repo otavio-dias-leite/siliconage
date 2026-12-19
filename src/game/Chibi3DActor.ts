@@ -1,0 +1,330 @@
+import * as THREE from 'three';
+import { makeNameTagTexture, type LayeredChibiActor } from './LayeredChibiActor';
+import { damp } from './Smoothing';
+import type { ChibiAnimState, PlayerState } from './types';
+
+/**
+ * Personagem base 3D chibi SD (super deformed) do player.
+ *
+ * Estrutura 3D do jogo: o render principal é este ator 3D rigado
+ * (ossos = grupos-pivô: quadril, coluna, peito, pescoço/cabeça, ombros,
+ * cotovelos, quadris das pernas, joelhos, tornozelos), animado
+ * proceduralmente em loop (andar completo, idle, pulo, queda, dash,
+ * ataque, pouso). O rigidbody (Rigidbody3D + ChibiPhysics) move o corpo;
+ * a animação só lê estado/velocidade; a câmera é independente dos dois.
+ *
+ * A base é o manequim aprovado: careca, sem olhos/boca/nariz/cabelo,
+ * regata e shorts cinza, descalço. Camadas futuras (olhos, boca, cabelo,
+ * pele, roupas, armadura, capa, item de mão) entram como meshes presos
+ * aos ossos, sem refazer a base.
+ *
+ * Asset externo: quando o Krea liberar 3D no plano (hoje exige Basic),
+ * gerar a base (Tripo P2, quad pronta p/ rig) e apontar CHIBI_3D_GLB_URL
+ * para o GLB otimizado em public/models/ — o loader troca o procedural
+ * pelo GLB mantendo rig/animação por nome de osso quando presentes.
+ */
+export const CHIBI_3D_GLB_URL = '';
+
+export interface WalkPose {
+  legL: number; legR: number; kneeL: number; kneeR: number;
+  armL: number; armR: number; elbowL: number; elbowR: number;
+  bob: number; hipsYaw: number; chestYaw: number; lean: number;
+}
+
+/**
+ * Pose do ciclo de andar completo a partir da fase da passada (rad).
+ * Contato → apoio → passagem → elevação → contato oposto, braços em
+ * oposição às pernas, loop contínuo sem salto entre o fim e o começo.
+ */
+export function walkPose(phase: number): WalkPose {
+  const s = Math.sin(phase);
+  const c = Math.cos(phase);
+  return {
+    legL: 0.78 * s,
+    legR: -0.78 * s,
+    // Joelho dobra na elevação (perna indo para frente), estica no apoio.
+    kneeL: 0.25 + 0.85 * Math.max(0, -c),
+    kneeR: 0.25 + 0.85 * Math.max(0, c),
+    armL: -0.68 * s,
+    armR: 0.68 * s,
+    elbowL: -0.45 - 0.3 * Math.max(0, s),
+    elbowR: -0.45 - 0.3 * Math.max(0, -s),
+    bob: Math.abs(c) * 0.075,
+    hipsYaw: 0.09 * s,
+    chestYaw: -0.07 * s,
+    lean: 0.08,
+  };
+}
+
+const SKIN = 0xf2c9a8;
+const TANK = 0xb9bdc4;
+const SHORTS = 0x7d828c;
+
+function part(
+  geo: THREE.BufferGeometry,
+  mat: THREE.Material,
+  x = 0, y = 0, z = 0,
+  sx = 1, sy = 1, sz = 1,
+): THREE.Mesh {
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.position.set(x, y, z);
+  mesh.scale.set(sx, sy, sz);
+  mesh.castShadow = true;
+  return mesh;
+}
+
+interface Limb {
+  root: THREE.Group;   // ombro / quadril da perna
+  mid: THREE.Group;    // cotovelo / joelho
+  end: THREE.Group;    // mão / tornozelo
+}
+
+function buildArm(side: 1 | -1, skin: THREE.Material): Limb {
+  const root = new THREE.Group();
+  root.position.set(0.34 * side, 0.22, 0);
+  const upper = part(new THREE.CapsuleGeometry(0.105, 0.2, 6, 12), skin, 0.05 * side, -0.17, 0);
+  root.add(upper);
+  const mid = new THREE.Group();
+  mid.position.set(0.07 * side, -0.34, 0);
+  mid.add(part(new THREE.CapsuleGeometry(0.09, 0.16, 6, 12), skin, 0, -0.14, 0));
+  const end = new THREE.Group();
+  end.position.set(0, -0.3, 0);
+  end.add(part(new THREE.SphereGeometry(0.11, 14, 12), skin, 0, -0.05, 0.01, 0.9, 1.05, 0.95));
+  mid.add(end);
+  root.add(mid);
+  root.rotation.z = 0.16 * side;
+  return { root, mid, end };
+}
+
+function buildLeg(side: 1 | -1, skin: THREE.Material, shorts: THREE.Material): Limb {
+  const root = new THREE.Group();
+  root.position.set(0.16 * side, -0.05, 0);
+  // Coxa: metade shorts, metade pele.
+  root.add(part(new THREE.CapsuleGeometry(0.145, 0.12, 6, 12), shorts, 0, -0.12, 0));
+  root.add(part(new THREE.CapsuleGeometry(0.115, 0.1, 6, 12), skin, 0, -0.27, 0));
+  const mid = new THREE.Group();
+  mid.position.set(0, -0.36, 0);
+  mid.add(part(new THREE.CapsuleGeometry(0.095, 0.12, 6, 12), skin, 0, -0.13, 0));
+  const end = new THREE.Group();
+  end.position.set(0, -0.3, 0);
+  // Pé descalço apontando para frente (+Z).
+  end.add(part(new THREE.SphereGeometry(0.11, 14, 12), skin, 0, -0.045, 0.07, 0.85, 0.55, 1.5));
+  mid.add(end);
+  root.add(mid);
+  return { root, mid, end };
+}
+
+export function createChibi3DActor(
+  contactShadowTex: THREE.CanvasTexture,
+  initialNameTag?: string,
+): LayeredChibiActor {
+  const group = new THREE.Group();
+
+  const shadowGeo = new THREE.CircleGeometry(0.62, 24);
+  shadowGeo.rotateX(-Math.PI / 2);
+  const shadowMat = new THREE.MeshBasicMaterial({
+    map: contactShadowTex, transparent: true, opacity: 0.65, depthWrite: false,
+  });
+  const shadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
+  shadowMesh.position.y = 0.035;
+  shadowMesh.renderOrder = 1;
+  group.add(shadowMesh);
+
+  const skin = new THREE.MeshStandardMaterial({ color: SKIN, roughness: 0.65 });
+  const tank = new THREE.MeshStandardMaterial({ color: TANK, roughness: 0.85 });
+  const shorts = new THREE.MeshStandardMaterial({ color: SHORTS, roughness: 0.85 });
+  const materials = [skin, tank, shorts];
+
+  // Rig: root -> hips -> spine -> chest -> neck -> head; membros nos pivôs.
+  const root = new THREE.Group();
+  group.add(root);
+  const hips = new THREE.Group();
+  hips.position.y = 0.72;
+  root.add(hips);
+  hips.add(part(new THREE.SphereGeometry(0.3, 18, 14), shorts, 0, -0.02, 0, 1.05, 0.78, 0.88));
+
+  const spine = new THREE.Group();
+  spine.position.y = 0.14;
+  hips.add(spine);
+  const chest = new THREE.Group();
+  chest.position.y = 0.16;
+  spine.add(chest);
+  // Torso regata: barriga redondinha chibi.
+  chest.add(part(new THREE.SphereGeometry(0.34, 20, 16), tank, 0, 0.1, 0, 1.0, 1.12, 0.86));
+  chest.add(part(new THREE.SphereGeometry(0.3, 18, 14), tank, 0, -0.16, 0.02, 0.95, 0.8, 0.82));
+
+  const neck = new THREE.Group();
+  neck.position.y = 0.42;
+  chest.add(neck);
+  neck.add(part(new THREE.CylinderGeometry(0.11, 0.13, 0.16, 12), skin, 0, 0.02, 0));
+  const head = new THREE.Group();
+  head.position.y = 0.14;
+  neck.add(head);
+  // Cabeça enorme SD, careca e sem rosto (base sem nada).
+  head.add(part(new THREE.SphereGeometry(0.62, 28, 22), skin, 0, 0.42, 0, 0.96, 1.02, 0.94));
+  head.add(part(new THREE.SphereGeometry(0.13, 12, 10), skin, -0.58, 0.36, 0, 0.45, 0.8, 0.6));
+  head.add(part(new THREE.SphereGeometry(0.13, 12, 10), skin, 0.58, 0.36, 0, 0.45, 0.8, 0.6));
+
+  const armL = buildArm(-1, skin);
+  const armR = buildArm(1, skin);
+  chest.add(armL.root, armR.root);
+  const legL = buildLeg(-1, skin, shorts);
+  const legR = buildLeg(1, skin, shorts);
+  hips.add(legL.root, legR.root);
+
+  // Placa de nome (billboard pela câmera, como antes).
+  let nameMesh: THREE.Mesh | null = null;
+  let nameTex: THREE.CanvasTexture | null = null;
+  let currentLabel = '';
+  let nameVisibleWanted = true;
+  let plateScale = 1;
+  const setNameTag = (label: string) => {
+    if (!label || label === currentLabel) return;
+    currentLabel = label;
+    if (nameTex) nameTex.dispose();
+    nameTex = makeNameTagTexture(label);
+    if (!nameMesh) {
+      const geo = new THREE.PlaneGeometry(2.05, 0.42);
+      const mat = new THREE.MeshBasicMaterial({
+        map: nameTex, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+      });
+      nameMesh = new THREE.Mesh(geo, mat);
+      nameMesh.rotation.order = 'YXZ';
+      nameMesh.renderOrder = 5;
+      nameMesh.visible = nameVisibleWanted;
+      group.add(nameMesh);
+    } else {
+      (nameMesh.material as THREE.MeshBasicMaterial).map = nameTex;
+      (nameMesh.material as THREE.MeshBasicMaterial).needsUpdate = true;
+    }
+  };
+  if (initialNameTag) setNameTag(initialNameTag);
+
+  const camPos = new THREE.Vector3();
+  const camDir = new THREE.Vector3();
+  let facing = 0;
+  let blend = 0; // 0 idle, 1 andando — transição suave sem salto
+
+  const dampJoint = (joint: THREE.Group, x: number, y: number, z: number, rate: number, dt: number) => {
+    joint.rotation.x = damp(joint.rotation.x, x, rate, dt);
+    joint.rotation.y = damp(joint.rotation.y, y, rate, dt);
+    joint.rotation.z = damp(joint.rotation.z, z, rate, dt);
+  };
+
+  return {
+    group,
+    setNameTag,
+    setNameTagVisible: (visible: boolean) => {
+      nameVisibleWanted = visible;
+      if (nameMesh) nameMesh.visible = visible;
+    },
+    update: (player: PlayerState, _direction, camera, groundY, _appearance, visible, opts) => {
+      group.visible = visible;
+      if (!visible) return;
+      const dt = Math.min(0.05, Math.max(0, opts?.dt ?? 1 / 60));
+      const fallT = Math.max(0, Math.min(1, opts?.fallT ?? 0));
+      const state: ChibiAnimState = player.animState;
+      const walking = state === 'walk' || state === 'run' || state === 'dash';
+      blend = damp(blend, walking ? 1 : 0, 10, dt);
+
+      group.position.set(player.x, groundY, player.z);
+      const lift = Math.max(0, player.y - groundY);
+
+      // Virada suave para a direção do movimento (8 direções/movimento livre).
+      let diff = player.facingAngle - facing;
+      while (diff > Math.PI) diff -= Math.PI * 2;
+      while (diff < -Math.PI) diff += Math.PI * 2;
+      facing += diff * (1 - Math.exp(-16 * dt));
+      root.rotation.y = facing;
+      root.rotation.x = -fallT * (Math.PI / 2) * 0.92;
+      root.position.y = lift - fallT * 0.1;
+      root.scale.set(player.scaleX, player.scaleY, player.scaleX);
+
+      const pose = walkPose(player.gaitPhase);
+      const speedBoost = state === 'run' || state === 'dash' ? 1.25 : 1;
+      const t = player.animTime;
+      const idleArm = Math.sin(t * 1.6) * 0.045;
+      const breathe = Math.sin(t * 2.1) * 0.012;
+
+      let legLX = pose.legL * speedBoost * blend;
+      let legRX = pose.legR * speedBoost * blend;
+      let kneeLX = pose.kneeL * blend + 0.04;
+      let kneeRX = pose.kneeR * blend + 0.04;
+      let armLX = pose.armL * blend + idleArm;
+      let armRX = pose.armR * blend - idleArm;
+      let elbowLX = pose.elbowL * blend - 0.12;
+      let elbowRX = pose.elbowR * blend - 0.12;
+      let lean = pose.lean * blend;
+      let bob = pose.bob * blend;
+
+      if (state === 'jump') {
+        legLX = -0.35; legRX = 0.3; kneeLX = 0.7; kneeRX = 0.25;
+        armLX = -2.4; armRX = -2.4; elbowLX = -0.3; elbowRX = -0.3; lean = -0.06; bob = 0;
+      } else if (state === 'fall') {
+        legLX = 0.3; legRX = -0.25; kneeLX = 0.35; kneeRX = 0.55;
+        armLX = -1.5; armRX = -1.5; elbowLX = -0.5; elbowRX = -0.5; lean = 0.12; bob = 0;
+      } else if (state === 'dash') {
+        lean = 0.42; armLX = 0.9; armRX = 0.9;
+      } else if (state === 'attack') {
+        const p = player.attackTimer > 0
+          ? 1 - player.attackTimer / Math.max(0.01, player.attackDuration)
+          : 0;
+        const swing = Math.sin(Math.min(1, p) * Math.PI);
+        armRX = -2.2 * swing + 0.4 * (1 - swing);
+        elbowRX = -0.2;
+        lean = 0.18 * swing;
+      } else if (state === 'land') {
+        bob = -0.09; kneeLX = 0.65; kneeRX = 0.65; lean = 0.16;
+        armLX = 0.5; armRX = 0.5;
+      }
+
+      const rate = 22;
+      dampJoint(legL.root, legLX, 0, 0.03, rate, dt);
+      dampJoint(legR.root, legRX, 0, -0.03, rate, dt);
+      dampJoint(legL.mid, kneeLX, 0, 0, rate, dt);
+      dampJoint(legR.mid, kneeRX, 0, 0, rate, dt);
+      dampJoint(legL.end, -(legLX + kneeLX) * 0.55, 0, 0, rate, dt);
+      dampJoint(legR.end, -(legRX + kneeRX) * 0.55, 0, 0, rate, dt);
+      dampJoint(armL.root, armLX, 0, -0.16, rate, dt);
+      dampJoint(armR.root, armRX, 0, 0.16, rate, dt);
+      dampJoint(armL.mid, elbowLX, 0, 0, rate, dt);
+      dampJoint(armR.mid, elbowRX, 0, 0, rate, dt);
+
+      hips.position.y = damp(hips.position.y, 0.72 + bob, 18, dt);
+      dampJoint(hips, 0, pose.hipsYaw * blend, Math.sin(player.gaitPhase) * 0.035 * blend, rate, dt);
+      dampJoint(spine, lean * 0.55, pose.chestYaw * blend, 0, rate, dt);
+      dampJoint(chest, lean * 0.45, 0, 0, rate, dt);
+      chest.scale.setScalar(1 + breathe * (1 - blend));
+      dampJoint(head, -lean * 0.5, -pose.chestYaw * blend * 0.6, 0, rate, dt);
+
+      const flash = opts?.flash ? 0x661111 : 0x000000;
+      for (const m of materials) m.emissive.setHex(flash);
+
+      const shadowScale = Math.max(0.42, 1 - lift * 0.14);
+      shadowMesh.scale.set(shadowScale, 1, shadowScale);
+      shadowMat.opacity = Math.max(0.24, 0.65 - lift * 0.12);
+
+      if (nameMesh) {
+        camera.getWorldPosition(camPos);
+        camera.getWorldDirection(camDir);
+        const yawToCamera = Math.atan2(-camDir.x, -camDir.z);
+        const dist = Math.hypot(camPos.x - player.x, camPos.z - player.z);
+        plateScale = damp(plateScale, Math.min(1.05, Math.max(0.55, dist / 10.5)), 10, dt);
+        nameMesh.visible = nameVisibleWanted;
+        nameMesh.position.set(0, lift + 2.78 - fallT * 1.6, 0);
+        nameMesh.rotation.set(0, yawToCamera, 0);
+        nameMesh.scale.setScalar(plateScale);
+      }
+    },
+    dispose: () => {
+      group.traverse((obj) => {
+        const mesh = obj as THREE.Mesh;
+        if (mesh.geometry) mesh.geometry.dispose();
+      });
+      for (const m of materials) m.dispose();
+      shadowMat.dispose();
+      if (nameMesh) (nameMesh.material as THREE.Material).dispose();
+      if (nameTex) nameTex.dispose();
+    },
+  };
+}

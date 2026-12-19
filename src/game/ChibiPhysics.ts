@@ -6,12 +6,14 @@ import type {
   SpriteDirection,
 } from './types';
 import { direction8FromAngle } from './Direction8';
+import { dampFactor, movingWithHysteresis } from './Smoothing';
 import {
   applyInfiniteSeaTreadmill,
   groundHeightForLocation,
   resolveCollisionsForLocation,
 } from './WorldRegions';
 import { clampToField, isEmptyNatureStage } from './WorldStage';
+import { applyJumpImpulse, stepRigidbodyVertical } from './Rigidbody3D';
 
 export const WALK_SPEED = 6.2;
 export const RUN_SPEED = 10.6;
@@ -21,6 +23,8 @@ export const DASH_COOLDOWN = 0.85;
 export const GRAVITY = 28.0;
 export const JUMP_VELOCITY = 10.8;
 export const COYOTE_TIME = 0.12;
+/** Fase da passada por unidade andada: ciclo 8 frames casado com o deslocamento, sem deslizar. */
+export const GAIT_RAD_PER_UNIT = 2.0;
 export const JUMP_BUFFER_TIME = 0.14;
 
 /** Re-export deterministic terrain + interior floor height for physics & tests */
@@ -189,22 +193,24 @@ export function stepPlayerPhysics(
     const targetSpeed = input.sprint ? RUN_SPEED : WALK_SPEED;
     const targetVx = wishX * targetSpeed;
     const targetVz = wishZ * targetSpeed;
-    const accelRate = wishLen > 0.05 ? (state.grounded ? 16 : 9) : state.grounded ? 18 : 4;
-    const alpha = 1 - Math.exp(-accelRate * dt);
+    // Arranque rápido mas gradual; parada com deslize curto e suave
+    // (sem corte seco nem patinar). Diagonal já normalizada acima:
+    // mesma velocidade em qualquer direção.
+    const accelRate = wishLen > 0.05 ? (state.grounded ? 14 : 8) : state.grounded ? 11 : 3.5;
+    const alpha = dampFactor(accelRate, dt);
     state.vx += (targetVx - state.vx) * alpha;
     state.vz += (targetVz - state.vz) * alpha;
 
     if (wishLen > 0.08) {
       const desiredAngle = Math.atan2(wishX, wishZ);
       const diff = normalizeAngle(desiredAngle - state.facingAngle);
-      state.facingAngle = normalizeAngle(state.facingAngle + diff * Math.min(1, dt * 16));
+      state.facingAngle = normalizeAngle(state.facingAngle + diff * dampFactor(18, dt));
     }
   }
 
   // Coyote-time + jump-buffer takeoff
   if (state.jumpBufferTimer > 0 && state.coyoteTimer > 0) {
-    state.vy = JUMP_VELOCITY;
-    state.grounded = false;
+    applyJumpImpulse(state, JUMP_VELOCITY);
     state.coyoteTimer = 0;
     state.jumpBufferTimer = 0;
     state.attackTimer = 0;
@@ -217,7 +223,6 @@ export function stepPlayerPhysics(
     state.vy *= Math.exp(-8 * dt);
   }
 
-  state.vy -= GRAVITY * dt;
 
   const prevX = state.x;
   const prevZ = state.z;
@@ -246,31 +251,25 @@ export function stepPlayerPhysics(
     state.z = resolved.z;
   }
 
-  state.y += state.vy * dt;
-
+  // Rigidbody 3D: gravidade + colisão com o chão, separado da
+  // animação e da câmera.
   const groundY = groundHeightAt(state.x, state.z, location);
-  const wasGrounded = state.grounded;
-  if (state.y <= groundY) {
-    state.y = groundY;
-    if (!wasGrounded && state.vy < -3.5) {
-      state.landTimer = 0.14;
-      state.scaleX = 1.18;
-      state.scaleY = 0.84;
-      events.landed = true;
-    }
-    state.vy = 0;
-    state.grounded = true;
-  } else if (wasGrounded && state.y - groundY < 0.45 && state.vy <= 0) {
-    state.y = groundY;
-    state.vy = 0;
-    state.grounded = true;
-  } else {
-    state.grounded = false;
+  const { landedImpactVy } = stepRigidbodyVertical(state, groundY, dt);
+  if (landedImpactVy !== null && landedImpactVy < -3.5) {
+    state.landTimer = 0.14;
+    state.scaleX = 1.18;
+    state.scaleY = 0.84;
+    events.landed = true;
   }
 
+  // Sem input e quase parado: zera o resíduo p/ não derivar/tremir.
+  if (wishLen <= 0.05 && state.grounded && Math.hypot(state.vx, state.vz) < 0.09) {
+    state.vx = 0;
+    state.vz = 0;
+  }
   const horizSpeed = Math.hypot(state.vx, state.vz);
   if (state.grounded && horizSpeed > 0.35 && state.dashTimer <= 0 && state.attackTimer <= 0) {
-    state.gaitPhase = (state.gaitPhase + horizMoved * 2.55) % (Math.PI * 2);
+    state.gaitPhase = (state.gaitPhase + horizMoved * GAIT_RAD_PER_UNIT) % (Math.PI * 2);
     state.stepDistAccum += horizMoved;
     const stepSpacing = input.sprint ? 2.45 : 2.1;
     if (state.stepDistAccum >= stepSpacing) {
@@ -295,7 +294,12 @@ export function stepPlayerPhysics(
     state.animState = 'land';
   } else if (horizSpeed > 7.4) {
     state.animState = 'run';
-  } else if (horizSpeed > 0.55) {
+  } else if (
+    movingWithHysteresis(
+      state.animState === 'walk' || state.animState === 'run',
+      horizSpeed,
+    )
+  ) {
     state.animState = 'walk';
   } else {
     state.animState = 'idle';
