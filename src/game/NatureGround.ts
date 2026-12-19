@@ -156,6 +156,7 @@ function makeGrassAutotileAtlas(anisotropy: number): THREE.CanvasTexture {
 function makeFieldGeometry(): THREE.BufferGeometry {
   const positions: number[] = [];
   const uvs: number[] = [];
+  const uv1: number[] = [];
   const normals: number[] = [];
   const indices: number[] = [];
   const half = (GRID * TILE_M) / 2;
@@ -180,6 +181,9 @@ function makeFieldGeometry(): THREE.BufferGeometry {
       const vTop = 1 - row / 3 - inset;
       const vBot = 1 - (row + 1) / 3 + inset;
       uvs.push(u0, vTop, u1, vTop, u1, vBot, u0, vBot);
+      const fx0 = gx / GRID, fx1 = (gx + 1) / GRID;
+      const fz0 = 1 - gz / GRID, fz1 = 1 - (gz + 1) / GRID;
+      uv1.push(fx0, fz0, fx1, fz0, fx1, fz1, fx0, fz1);
       indices.push(v, v + 2, v + 1, v, v + 3, v + 2);
       v += 4;
     }
@@ -189,6 +193,7 @@ function makeFieldGeometry(): THREE.BufferGeometry {
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
   geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute('uv1', new THREE.Float32BufferAttribute(uv1, 2));
   geo.setIndex(indices);
   return geo;
 }
@@ -260,15 +265,20 @@ export function createNatureGround(anisotropy: number): NatureGround {
   const fieldMat = new THREE.MeshStandardMaterial({ map: atlas, roughness: 1, metalness: 0 });
   const field = new THREE.Mesh(fieldGeo, fieldMat);
   field.receiveShadow = true;
-  // Máscara circular via descarte no shader: fora da ilha é areia/mar.
-  fieldMat.onBeforeCompile = (shader) => {
-    shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', '#include <common>\nvarying vec2 vWorldXZ;')
-      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWorldXZ = (modelMatrix * vec4(position, 1.0)).xz;');
-    shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nvarying vec2 vWorldXZ;`)
-      .replace('#include <clipping_planes_fragment>', `#include <clipping_planes_fragment>\nif (length(vWorldXZ) > ${ISLAND_RADIUS.toFixed(1)}) discard;`);
-  };
+  // Máscara circular da ilha via alphaMap (sem shader customizado).
+  const maskCanvas = document.createElement('canvas');
+  maskCanvas.width = maskCanvas.height = 512;
+  const mctx = maskCanvas.getContext('2d')!;
+  mctx.fillStyle = '#000'; mctx.fillRect(0, 0, 512, 512);
+  mctx.fillStyle = '#fff';
+  mctx.beginPath();
+  mctx.arc(256, 256, 256 * (ISLAND_RADIUS / (GRID * TILE_M / 2)), 0, Math.PI * 2);
+  mctx.fill();
+  const mask = new THREE.CanvasTexture(maskCanvas);
+  mask.channel = 1;
+  fieldMat.alphaMap = mask;
+  fieldMat.transparent = true;
+  disposables.push(mask);
   root.add(field);
   disposables.push(atlas, fieldGeo, fieldMat);
 
