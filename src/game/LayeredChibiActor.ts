@@ -220,34 +220,28 @@ export function compositeLayeredChibi(
 
   const hasArmor = params.appearance.armorId === 'gothic_plate';
   const mirror = handNeedsMirror(direction) ? -1 : 1;
+  void mirror;
   const plateBounce =
     Math.sin(params.animTime * 3.1 - 0.5) * 2.2 +
     (isMoving ? -Math.abs(Math.sin(params.gaitPhase - 0.35)) * 5.2 : 0);
 
-  const hairFilter =
-    params.appearance.hairTone === 'crimson'
-      ? 'hue-rotate(-14deg) saturate(1.18)'
-      : params.appearance.hairTone === 'ash'
-        ? 'saturate(0.75) brightness(1.06)'
-        : params.appearance.hairTone === 'ivory'
-          ? 'contrast(0.95) brightness(1.12)'
-          : 'none';
 
   const drawStack = (alpha: number, offsetX: number) => {
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.translate(W * 0.5 + offsetX, H * 0.92 + (topDown ? 0 : spec.bobPx));
-    if (!topDown) ctx.rotate(spec.leanRad * mirror);
-    ctx.scale(params.scaleX * spec.stretchX, params.scaleY * spec.stretchY);
+    // Sem bob/inclinação/esticada: a animação é só o ciclo 1x3 nos
+    // eixos sincronizados da sheet (nada de tremida artificial).
+    ctx.translate(W * 0.5 + offsetX, H * 0.92);
+    ctx.scale(params.scaleX, params.scaleY);
 
     // Capa (equipamento): camada própria atrás da base — desligada até
     // existir a arte em camadas nos mesmos eixos (PlayerLayers).
     void isLayerEnabled('cape');
 
-    // Item de mão atrás do corpo (costas/diagonal de costas).
-    drawHandItemLayer(
+    // Item de mão: desligado nesta fase (base sem nada).
+    if (isLayerEnabled('hand-item-back')) drawHandItemLayer(
       ctx,
       params.appearance.weaponId,
       direction,
@@ -260,7 +254,6 @@ export function compositeLayeredChibi(
     // Camada base: player.base do manifesto (camisa/calça simples).
     if (bodyCanvas) {
       ctx.save();
-      if (hairFilter !== 'none' && !topDown) ctx.filter = hairFilter;
       ctx.drawImage(
         bodyCanvas,
         -bodySize * anchor.x,
@@ -280,8 +273,7 @@ export function compositeLayeredChibi(
     void hasArmor;
     void plateBounce;
 
-    // Item de mão na frente, sincronizado com a mão.
-    drawHandItemLayer(
+    if (isLayerEnabled('hand-item-front')) drawHandItemLayer(
       ctx,
       params.appearance.weaponId,
       direction,

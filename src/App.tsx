@@ -207,17 +207,28 @@ export default function App() {
     setEnteringWorld(true);
     setEntryError(null);
     try {
-      await withTimeout(
-        publishWorldPresence(uid, resolveCharacterId(slot.characterId), {
-          characterName: slot.name, region: slot.region, location,
-          x: slot.posX, y: slot.posY, z: slot.posZ, facingAngle: 0, animState: 'idle',
-          armorId: slot.armorId, weaponId: slot.weaponId,
-          hairTone: slot.hairTone, eyeTone: slot.eyeTone,
-        }),
-        PRESENCE_CLAIM_TIMEOUT_MS,
-        'A conexão com o mundo demorou demais. Verifique sua internet e tente entrar novamente.',
-      );
-      return true;
+      // Lease obsoleto (sessão anterior / instância em memória divergente)
+      // expira em 5s: tenta de novo por ~9s antes de bloquear a entrada.
+      const deadline = Date.now() + 9000;
+      for (;;) {
+        try {
+          await withTimeout(
+            publishWorldPresence(uid, resolveCharacterId(slot.characterId), {
+              characterName: slot.name, region: slot.region, location,
+              x: slot.posX, y: slot.posY, z: slot.posZ, facingAngle: 0, animState: 'idle',
+              armorId: slot.armorId, weaponId: slot.weaponId,
+              hairTone: slot.hairTone, eyeTone: slot.eyeTone,
+            }),
+            PRESENCE_CLAIM_TIMEOUT_MS,
+            'A conexão com o mundo demorou demais. Verifique sua internet e tente entrar novamente.',
+          );
+          return true;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          if (!msg.includes('já está em uso') || Date.now() >= deadline) throw err;
+          await new Promise((r) => setTimeout(r, 1200));
+        }
+      }
     } catch (error) {
       console.error('Could not claim character presence:', error);
       setEntryError(error instanceof Error ? error.message : 'Não foi possível conectar este personagem. Tente novamente.');
@@ -787,7 +798,7 @@ export default function App() {
       {phase === 'playing' && (
         <>
           <FirstPersonWeaponOverlay
-            visible={hud.cameraMode === 'first'}
+            visible={false}
             weaponId={hud.weaponId}
             isMoving={hud.isMoving}
             attackProgress={hud.attackProgress}
@@ -860,9 +871,6 @@ export default function App() {
             <h2 className="text-xl font-extrabold uppercase tracking-wider text-white">
               Pausado
             </h2>
-            <p className="mt-1 text-xs text-stone-400">
-              {hud.characterName} · {hud.locationLabel}
-            </p>
             <div className="mt-5 flex flex-col gap-2.5">
               <button
                 type="button"
@@ -870,13 +878,6 @@ export default function App() {
                 className="ink-cta cursor-pointer py-2.5 rounded text-sm font-extrabold uppercase text-white"
               >
                 Continuar
-              </button>
-              <button
-                type="button"
-                onClick={() => setPhase('worldmap')}
-                className="ink-button cursor-pointer py-2.5 rounded text-xs font-bold uppercase text-amber-200"
-              >
-                Mapa do Mundo
               </button>
               <button
                 type="button"
@@ -910,16 +911,13 @@ export default function App() {
           data-testid="exited-screen"
         >
           <div className="ink-panel max-w-sm w-full rounded-xl p-7 text-center text-stone-100">
-            <h2 className="text-2xl font-extrabold text-white">Sessão Encerrada</h2>
-            <p className="mt-2 text-xs text-stone-300">
-              Seu progresso foi salvo com segurança. Você pode fechar esta aba ou retornar ao mundo quando quiser.
-            </p>
+            <h2 className="text-2xl font-extrabold text-white">Silicon Age</h2>
             <button
               type="button"
               onClick={() => setPhase('title')}
               className="ink-cta mt-6 cursor-pointer px-6 py-3 rounded text-xs font-extrabold uppercase tracking-wider text-white"
             >
-              Voltar ao Início
+              Voltar
             </button>
           </div>
         </div>

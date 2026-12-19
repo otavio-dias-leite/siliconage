@@ -54,8 +54,7 @@ export function OptionsModal({
           {/* Audio toggle */}
           <div className="flex items-center justify-between">
             <div>
-              <p className="font-bold text-white">Áudio e Efeitos</p>
-              <p className="text-xs text-stone-400">Passos, saltos, golpes e ambiente</p>
+              <p className="font-bold text-white">Áudio</p>
             </div>
             <button
               type="button"
@@ -73,7 +72,7 @@ export function OptionsModal({
             <div className="flex items-center justify-between mb-1.5">
               <label htmlFor="mouse-sens-slider" className="font-bold text-white flex items-center gap-1.5">
                 <MousePointer className="w-3.5 h-3.5 text-amber-300" />
-                Sensibilidade do Mouse (Modo Jogo)
+                Sensibilidade do Mouse
               </label>
               <span className="sa-chip bg-stone-950 font-tabular text-xs text-amber-300">
                 {mouseSensitivity.toFixed(1)}x
@@ -89,9 +88,6 @@ export function OptionsModal({
               onChange={(e) => onChangeSensitivity(Number(e.target.value))}
               className="w-full accent-red-500 cursor-pointer"
             />
-            <p className="mt-1 text-[11px] text-stone-400">
-              Clique na tela durante o jogo para travar o cursor sem bordas. Pressione ESC ou TAB para soltar.
-            </p>
           </div>
 
           {/* Camera mode selector */}
@@ -118,16 +114,12 @@ export function OptionsModal({
                 </button>
               ))}
             </div>
-            <p className="mt-1.5 text-[11px] text-stone-400">
-              Dica: a roda do mouse também troca de câmera, do 1ª pessoa ao top-down.
-            </p>
           </div>
 
           {/* Account management */}
           {accountEmail && (
             <div className="border-t border-stone-700 pt-4 flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="text-xs text-stone-400">Conta conectada</p>
                 <p className="text-xs font-bold text-emerald-300 truncate">{accountEmail}</p>
               </div>
               <button
@@ -148,7 +140,7 @@ export function OptionsModal({
             onClick={onClose}
             className="ink-cta cursor-pointer px-5 py-2.5 rounded-2xl text-xs font-extrabold uppercase tracking-wider text-white"
           >
-            Salvar e Fechar
+            Fechar
           </button>
         </div>
       </div>

@@ -30,10 +30,10 @@ export interface PlayerLayer {
 
 export const PLAYER_LAYERS: readonly PlayerLayer[] = [
   { id: 'cape', enabled: false },
-  { id: 'hand-item-back', enabled: true },
+  { id: 'hand-item-back', enabled: false },
   { id: 'base', enabled: true },
   { id: 'armor', enabled: false },
-  { id: 'hand-item-front', enabled: true },
+  { id: 'hand-item-front', enabled: false },
 ];
 
 export function isLayerEnabled(id: PlayerLayerId): boolean {

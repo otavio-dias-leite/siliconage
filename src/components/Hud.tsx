@@ -175,10 +175,6 @@ export function Hud({
                   {hud.characterName}
                 </span>
                 <div className="flex items-center gap-2 text-[11px] font-bold font-tabular shrink-0">
-                  <span className="text-amber-300 flex items-center gap-0.5">
-                    <Coins className="w-3 h-3" />
-                    {hud.gold}
-                  </span>
                   <span className="text-emerald-300">Nv.{hud.level}</span>
                 </div>
               </div>
@@ -226,29 +222,6 @@ export function Hud({
 
               )}
 
-              {/* XP Bar */}
-              <div
-                className="sa-bar mt-2 h-2 w-full rounded-full"
-                role="progressbar" aria-label="Experiência" aria-valuenow={xpPct} aria-valuemin={0} aria-valuemax={100}
-                title={`XP ${hud.xp}/${hud.xpToNext}`}
-              >
-                <div
-                  className="h-full rounded-full bg-gradient-to-r from-emerald-600 to-emerald-300"
-                  style={{ width: `${xpPct}%` }}
-                />
-              </div>
-
-              <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-stone-300 font-tabular">
-                <span className="truncate" title={hud.zoneName ?? hud.locationLabel}>
-                  {hud.locationLabel}
-                  {hud.zoneName && hud.zoneName !== hud.locationLabel ? ` · ${hud.zoneName}` : ''}
-                </span>
-                {!isEmptyNatureStage() && (
-                  <span className="text-emerald-300 font-bold shrink-0">
-                    Slimes: {hud.slimesDefeated}
-                  </span>
-                )}
-              </div>
             </div>
           </div>
 
@@ -376,45 +349,11 @@ export function Hud({
                 <div className="flex items-center justify-between text-xs font-extrabold text-white">
                   <span className="flex items-center gap-1.5">
                     <Globe2 className="w-3.5 h-3.5 text-cyan-400" />
-                    Mundo Compartilhado
+                    Online
                   </span>
-                  <span className={hud.isOnlineMode ? 'text-emerald-400' : 'text-amber-300'}>
-                    {hud.isOnlineMode ? 'Vercel Live' : 'Sessão Local'}
-                  </span>
-                </div>
-
-                <div className="rounded bg-stone-950/90 border border-stone-800 p-2 text-[11px] space-y-1 font-tabular">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1.5 text-stone-400">
-                      <Gem className="w-3.5 h-3.5" style={{ color: beaconPal.hex }} />
-                      Farol Silícico
-                    </span>
-                    <span className="flex items-center gap-1.5 font-extrabold" style={{ color: beaconPal.hex }}>
-                      <span
-                        className="sa-beacon-dot w-2 h-2 rounded-full"
-                        style={{ backgroundColor: beaconPal.hex, color: beaconPal.hex }}
-                      />
-                      {beaconPal.label}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-stone-400">Slimes derrotados (Global)</span>
-                    <span className="text-emerald-300 font-bold">
-                      {hud.worldGlobal.totalSlimesSlain}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-stone-400">Rodadas na Taverna</span>
-                    <span className="text-amber-300 font-bold">
-                      {hud.worldGlobal.tavernCheersCount}
-                    </span>
-                  </div>
                 </div>
 
                 <div>
-                  <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 mb-1">
-                    Jogadores no Mundo ({hud.onlineRoster.length})
-                  </div>
                   <div className="sa-scroll space-y-1 max-h-32 overflow-y-auto pr-1">
                     {hud.onlineRoster.map((p) => (
                       <div
@@ -424,32 +363,11 @@ export function Hud({
                         <span className="font-bold text-white truncate">
                           {p.name} {p.isSelf ? '(Você)' : ''}
                         </span>
-                        <span className="text-[10px] text-stone-400 truncate max-w-[125px]">
-                          {p.locationLabel}
-                        </span>
                       </div>
                     ))}
                   </div>
                 </div>
 
-                {hud.worldFeed.length > 0 && (
-                  <div>
-                    <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 mb-1">
-                      Impactos Recentes
-                    </div>
-                    <div className="sa-scroll space-y-1 max-h-28 overflow-y-auto pr-1">
-                      {hud.worldFeed.slice(0, 4).map((ev) => (
-                        <div
-                          key={ev.id}
-                          className="text-[10px] text-stone-300 leading-snug border-l-2 pl-2"
-                          style={{ borderColor: ev.accentHex }}
-                        >
-                          {ev.message}
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                )}
               </div>
             )}
           </div>
@@ -498,17 +416,14 @@ export function Hud({
                 )}
                 <span className="text-left leading-tight">
                   <span className="block">{hud.nearbyPrompt.label}</span>
-                  <span className="block text-[10px] font-semibold text-white/85">
-                    {hud.nearbyPrompt.sublabel}
-                  </span>
                 </span>
               </button>
             </div>
           )}
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-2">
-            {/* Bottom-Left: Independent Armor Layer + Hand-Locked Item Hotbar */}
-            <div className="pointer-events-auto sa-panel rounded-2xl p-1.5 flex flex-wrap items-center gap-1 text-[11px] text-stone-100">
+            {/* Bottom-Left: hotbar (fora no campo vazio) */}
+            {!isEmptyNatureStage() && (<div className="pointer-events-auto sa-panel rounded-2xl p-1.5 flex flex-wrap items-center gap-1 text-[11px] text-stone-100">
               <button
                 type="button"
                 aria-pressed={hud.armorId === 'gothic_plate'}
@@ -553,10 +468,9 @@ export function Hud({
                   </button>
                 );
               })}
-            </div>
+            </div>)}
 
-            {/* Bottom-Right: Camera Zoom Modes + Mouse Game Mode */}
-            <div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
+            {!isEmptyNatureStage() && (<div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
               <button
                 type="button"
                 onClick={onRequestMouseLock}
@@ -599,7 +513,7 @@ export function Hud({
                   </button>
                 ))}
               </div>
-            </div>
+            </div>)}
           </div>
         </div>
 

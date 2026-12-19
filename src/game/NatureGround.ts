@@ -13,8 +13,8 @@ import { autotileCell, autotileMask } from './Autotile';
  */
 
 const TILE_PX = 512; // resolução de cada tile do atlas 3x3
-const TILE_M = 7.5; // tamanho de cada tile no mundo (m)
-const GRID = 29; // tiles por lado (campo de ~217 m, jogável até r=90)
+const TILE_M = 15; // tamanho de cada tile no mundo (m)
+const GRID = 15; // tiles por lado (campo de ~217 m, jogável até r=90)
 
 function makeRng(seedStart: number) {
   let seed = seedStart;
@@ -38,11 +38,8 @@ function drawGrassTile(
   ctx.clip();
   ctx.translate(ox, oy);
 
-  const base = ctx.createLinearGradient(0, 0, 0, S);
-  base.addColorStop(0, '#5f9e47');
-  base.addColorStop(0.5, '#5a9844');
-  base.addColorStop(1, '#5f9e47');
-  ctx.fillStyle = base;
+  // Base chapada: gradiente por tile virava faixa repetida no campo.
+  ctx.fillStyle = '#5c9a45';
   ctx.fillRect(0, 0, S, S);
 
   const wrapped = (x: number, y: number, draw: (x: number, y: number) => void) => {
@@ -59,7 +56,7 @@ function drawGrassTile(
     const light = rand() > 0.5;
     wrapped(x, y, (wx, wy) => {
       const g = ctx.createRadialGradient(wx, wy, 0, wx, wy, r);
-      g.addColorStop(0, light ? 'rgba(146,196,96,0.15)' : 'rgba(50,94,38,0.15)');
+      g.addColorStop(0, light ? 'rgba(146,196,96,0.08)' : 'rgba(50,94,38,0.08)');
       g.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = g;
       ctx.beginPath();
@@ -69,7 +66,7 @@ function drawGrassTile(
   }
 
   // Folhinhas finas e densas (textura de grama, sem blocos/confete).
-  const bladeColors = ['#6cb051', '#4f8c3d', '#7cbc5c', '#477f36', '#8ac768', '#5da047'];
+  const bladeColors = ['#65a84e', '#548f42', '#6fb356', '#50883e', '#77ba5f', '#5da047'];
   ctx.lineCap = 'round';
   for (let i = 0; i < 9000; i++) {
     const x = rand() * S;
@@ -149,7 +146,9 @@ function makeGrassAutotileAtlas(anisotropy: number): THREE.CanvasTexture {
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = Math.min(8, anisotropy || 1);
+  tex.anisotropy = Math.min(16, anisotropy || 1);
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
   return tex;
 }
 

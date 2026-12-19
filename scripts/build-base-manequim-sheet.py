@@ -4,8 +4,10 @@
 Folha oficial do criador em camadas: manequim careca, sem olhos/boca/
 cabelo, macacão cinza simples — 5 direções x 3 frames numa imagem só
 (~/workspace/base-sem-nada-5direcoes-transparente.png, 1536x2560).
-Aqui cada frame é recentrado nos mesmos eixos do player base (mesma
-altura, centro simétrico, mesma linha dos pés) e vira sheet web
+Aqui cada frame é alinhado pelo EIXO DA CABEÇA (centroide do topo do
+sprite) com UMA escala única para a folha inteira — nunca recentrar
+pela caixa do sprite (a caixa muda com a passada e o corpo balança)
+nem esticar frame a frame. Mesma linha dos pés, centro simétrico.
 3x5, célula 448, WebP transparente em data URI (módulo TS).
 Linhas: S frente / SE diagonal-frente / E lado / NE diagonal-costas /
 N costas. SW/W/NW = flip horizontal no render. Olhos, boca, cabelo,
@@ -42,16 +44,44 @@ def main() -> None:
     im = Image.open(pathlib.Path(args.src).expanduser()).convert("RGBA")
     assert im.size == (1536, 2560), im.size
     cw, ch = im.width // 3, im.height // 5
-    sheet = Image.new("RGBA", (CELL * 3, CELL * 5), (0, 0, 0, 0))
+    # Coleta frames + eixo da cabeça (centroide alfa dos 45% superiores
+    # da caixa). O eixo do corpo é a cabeça, não o centro da caixa:
+    # perna p/ frente/trás muda a caixa, mas a cabeça fica no eixo.
+    frames = []
+    heights = []
     for row in range(5):
         for col in range(3):
             cell = im.crop((col * cw, row * ch, (col + 1) * cw, (row + 1) * ch))
-            frame = cell.crop(cell.getchannel("A").getbbox())
-            scale = TARGET_H / frame.height
-            frame = frame.resize((round(frame.width * scale), TARGET_H), Image.LANCZOS)
-            x = col * CELL + (CELL - frame.width) // 2
-            y = row * CELL + BASELINE - TARGET_H
-            sheet.alpha_composite(frame, (x, y))
+            bbox = cell.getchannel("A").getbbox()
+            frame = cell.crop(bbox)
+            alpha = frame.getchannel("A")
+            head_h = max(1, round(frame.height * 0.45))
+            px = alpha.load()
+            sx = sw = 0.0
+            for yy in range(head_h):
+                for xx in range(frame.width):
+                    a = px[xx, yy]
+                    if a > 24:
+                        sx += xx * a
+                        sw += a
+            axis_x = sx / sw if sw else frame.width / 2
+            frames.append((row, col, frame, axis_x))
+            heights.append(frame.height)
+    heights.sort()
+    median_h = heights[len(heights) // 2]
+    scale = TARGET_H / median_h  # UMA escala p/ folha toda: sem esticar
+    sheet = Image.new("RGBA", (CELL * 3, CELL * 5), (0, 0, 0, 0))
+    for row, col, frame, axis_x in frames:
+        nf = frame.resize(
+            (round(frame.width * scale), round(frame.height * scale)),
+            Image.LANCZOS,
+        )
+        # Eixo da cabeça no centro da célula; pés na mesma linha.
+        x = round(col * CELL + CELL / 2 - axis_x * scale)
+        y = row * CELL + BASELINE - nf.height
+        sheet.alpha_composite(nf, (x, y))
+    # Folha refeita também como PNG p/ conferência (workspace).
+    sheet.save(pathlib.Path.home() / "workspace/base-sem-nada-tileset-refeito.png")
 
     buf = io.BytesIO()
     sheet.save(buf, "WEBP", quality=QUALITY, method=4)

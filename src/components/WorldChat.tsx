@@ -204,7 +204,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
             <p className="text-[11px] font-semibold text-stone-400">
               {canChat
                 ? scope === 'global'
-                  ? 'Nenhuma mensagem ainda. Diga oi!'
+                  ? 'Sem mensagens.'
                   : `Silêncio em ${regionLabel}… puxe assunto com quem está por aqui!`
                 : 'Entre online para ler e enviar mensagens.'}
             </p>
@@ -248,7 +248,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
           }}
           disabled={!canChat}
           maxLength={CHAT_MAX_TEXT_LENGTH}
-          placeholder={canChat ? 'Mensagem… (Enter envia)' : 'Chat só no modo online'}
+          placeholder={canChat ? 'Mensagem…' : 'Chat online'}
           aria-label="Mensagem do chat"
           data-testid="world-chat-input"
           className="sa-input min-w-0 flex-1 rounded-full px-3 py-1.5 text-[11px]"

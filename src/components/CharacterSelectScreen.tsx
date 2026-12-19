@@ -238,16 +238,13 @@ export function CharacterSelectScreen({
           </button>
 
           <div className="flex items-center gap-3 text-center">
-            <AlphaSprite assetKey="creatures.slime" size={52} className="sa-bob hidden lg:inline-block" />
+            
             <div>
               <h2 className="ink-outline-text text-xl sm:text-3xl font-extrabold uppercase tracking-wider text-white leading-none">
                 {creating ? 'Criar Personagem' : 'Seleção de Personagem'}
               </h2>
-              <p className="mt-1 text-xs sm:text-sm text-stone-200 font-semibold">
-                {accountLabel} · {isOnline ? 'Salvo na Vercel' : 'Salvo Localmente'}
-              </p>
             </div>
-            <AlphaSprite assetKey="creatures.dragao_bebe" size={52} className="sa-bob hidden lg:inline-block" />
+            
           </div>
 
           <div className="ink-panel px-3.5 py-2 rounded-xl text-sm font-bold text-amber-300 font-tabular">
@@ -311,15 +308,6 @@ export function CharacterSelectScreen({
                   <h3 className="text-4xl sm:text-5xl font-extrabold text-white mt-1 leading-none">
                     {activeSlot.name}
                   </h3>
-                  <p className="text-base text-stone-200 mt-3">
-                    Região atual:{' '}
-                    <strong className="text-amber-300">
-                      {REGIONS[activeSlot.region]?.name || 'Pradaria Primária'}
-                    </strong>
-                  </p>
-                  <p className="text-sm text-stone-400 mt-1 font-tabular">
-                    Slimes derrotados: {activeSlot.slimesDefeated} · XP: {activeSlot.xp}
-                  </p>
 
                   <div className="mt-7 flex max-w-xl flex-col gap-3">
                     <button
@@ -378,7 +366,7 @@ export function CharacterSelectScreen({
                       maxLength={24}
                       value={charName}
                       onChange={(e) => setCharName(e.target.value)}
-                      placeholder="Ex: Lyra ou Kael"
+                      placeholder="Nome"
                       className="w-full rounded-xl bg-stone-950 border-2 border-stone-600 px-4 py-3.5 text-lg font-bold text-white placeholder:text-stone-500 focus:border-red-400 focus:outline-none"
                     />
                   </div>
@@ -396,7 +384,7 @@ export function CharacterSelectScreen({
                       onClick={handleConfirmCreate}
                       className="ink-cta cursor-pointer w-full px-5 py-4 rounded-xl text-base font-extrabold uppercase tracking-wider text-white disabled:opacity-60"
                     >
-                      {saving ? 'Salvando...' : 'Confirmar e Entrar no Campo'}
+                      {saving ? 'Salvando...' : 'Entrar'}
                     </button>
                     <button
                       type="button"
@@ -432,7 +420,6 @@ export function CharacterSelectScreen({
                           <span className="sa-section-label text-sm text-stone-100 mb-3">
                             Modelos do Mundo
                           </span>
-                          <p className="-mt-1 mb-3 text-xs text-stone-400">{personas.length} disponíveis</p>
                           <div className="grid grid-cols-1 gap-2.5">
                             {personas.map((persona) => (
                               <button
@@ -450,8 +437,7 @@ export function CharacterSelectScreen({
                                 className="sa-card cursor-pointer rounded-2xl px-4 py-3 text-left"
                               >
                                 <span className="block truncate text-sm font-extrabold text-white">{persona.name}</span>
-                                <span className="mt-0.5 block text-xs leading-snug text-stone-300">{persona.description}</span>
-                                <span className="mt-1.5 block text-[11px] font-bold uppercase tracking-wide text-red-300">
+                                    <span className="mt-1.5 block text-[11px] font-bold uppercase tracking-wide text-red-300">
                                   {persona.armorId === 'gothic_plate' ? 'Armadura gótica' : 'Sem armadura'}
                                 </span>
                               </button>
@@ -460,9 +446,6 @@ export function CharacterSelectScreen({
                         </section>
                       )}
                     </div>
-                  </div>
-                  <div aria-hidden className="pointer-events-none sticky bottom-0 z-10 hidden h-12 bg-gradient-to-t from-[#17131f] via-[#17131f]/70 to-transparent md:flex md:items-end md:justify-center">
-                    <span className="pb-1 text-[10px] font-bold uppercase tracking-[0.2em] text-stone-500">role para ver mais</span>
                   </div>
                 </div>
               </div>

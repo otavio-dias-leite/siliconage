@@ -14,8 +14,8 @@ test('camadas: base e item de mão ligados, armadura/capa prontas e desligadas',
     ['cape', 'hand-item-back', 'base', 'armor', 'hand-item-front'],
   );
   assert.ok(isLayerEnabled('base'));
-  assert.ok(isLayerEnabled('hand-item-back'));
-  assert.ok(isLayerEnabled('hand-item-front'));
+  assert.equal(isLayerEnabled('hand-item-back'), false);
+  assert.equal(isLayerEnabled('hand-item-front'), false);
   assert.ok(!isLayerEnabled('armor'));
   assert.ok(!isLayerEnabled('cape'));
 });
