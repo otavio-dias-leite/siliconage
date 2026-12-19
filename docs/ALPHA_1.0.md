@@ -43,9 +43,12 @@ Player nasce infantil/pequeno na escola: cor da pele/olhos/cabelo, mapa de
 escolas (magos/guerreiros/ladinos), faculdade+especialização = itens iniciais
 (`schools.ts`, `SchoolPicker` na criação; perfil salvo local por characterId
 até o save Firestore aceitar os campos sem mudar regras).
-Downloads na tela inicial: APK/.exe/.deb da última release; CI em
-`.github/workflows/alpha-release.yml` (tag `alpha-*` ou manual): Capacitor
-APK debug, Electron portable .exe, Electron .deb. Unsigned/debug por enquanto.
+Downloads na tela inicial: APK/.exe/.deb da última release. O CI está pronto
+em `docs/alpha-release-workflow.yml` (Capacitor APK debug, Electron portable
+.exe, Electron .deb; tag `alpha-*` ou manual) — falta só mover para
+`.github/workflows/alpha-release.yml`: o app do GitHub do Muse não tem
+permissão de workflows (403), então esse passo é do Otávio (ou liberar a
+permissão Workflows do app). Unsigned/debug por enquanto.
 
 ## Fase 5 — Federada
 Ver `docs/FEDERATION.md`.
