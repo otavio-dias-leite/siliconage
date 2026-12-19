@@ -157,20 +157,28 @@ const CENTER: [number, number] = [0.5, 0.5];  // centro sobre a posição
 const DIRECTIONS: Direction8[] = ['S', 'SE', 'E', 'NE', 'N', 'NW', 'W', 'SW'];
 
 /**
- * Player jogável = base sem nada (manequim aprovado pelo Otávio,
- * "coloque ele no lugar do player"). Arte gerada do zero com as 5
- * direções numa imagem só p/ ser o mesmo personagem; docs/CAMADAS.md.
- * Sheet `basemanequim`: 3 colunas
- * (passo / meio-parado / passo) x 5 linhas desenhadas
- * (S frente, SE diagonal-frente, E lado, NE diagonal-costas, N costas),
- * célula 448. SW/W/NW não têm linha própria: são o flip horizontal de
- * SE/E/NE (economia pedida pelo Otávio), resolvido aqui no manifesto.
+ * Player jogável = base sem nada (manequim aprovado pelo Otávio).
+ * Sheet `basefirered`: 8 direções x 8 frames de caminhada numa imagem
+ * só (vista top-down 3/4 estilo FireRed), célula 256, eixos
+ * sincronizados por scripts/build-base-firered-sheet.py.
+ * Linhas: S baixo / SE baixo-direita / E direita / NE cima-direita /
+ * N cima / NW cima-esquerda / W esquerda / SW baixo-esquerda.
+ * A sheet antiga `basemanequim` (3x5) continua registrada p/ depois.
  */
 const PLAYER_BASE_ROWS: Partial<Record<Direction8, number>> = {
   S: 0, SE: 1, E: 2, NE: 3, N: 4,
 };
 const PLAYER_BASE_MIRROR: Partial<Record<Direction8, Direction8>> = {
   SW: 'SE', W: 'E', NW: 'NE',
+};
+
+const PLAYER_FIRERED_ROWS: Record<Direction8, number> = {
+  S: 0, SE: 1, E: 2, NE: 3, N: 4, NW: 5, W: 6, SW: 7,
+};
+
+/** Frame parado mais neutro de cada direção (pés juntos) na folha 8x8. */
+export const PLAYER_IDLE_COL: Record<Direction8, number> = {
+  S: 2, SE: 0, E: 0, NE: 0, N: 3, NW: 4, W: 0, SW: 5,
 };
 
 function walkFramesForSheet(sheet: string): Record<Direction8, SpriteRef[]> {
@@ -190,7 +198,20 @@ function walkFramesForSheet(sheet: string): Record<Direction8, SpriteRef[]> {
 }
 
 export const PLAYER_WALK_FRAMES: Record<Direction8, SpriteRef[]> =
-  walkFramesForSheet('basemanequim');
+  Object.fromEntries(
+    DIRECTIONS.map((dir) => [
+      dir,
+      Array.from({ length: 8 }, (_, col) => ({
+        sheet: 'basefirered', cols: 8, rows: 8, col, row: PLAYER_FIRERED_ROWS[dir],
+      })),
+    ]),
+  ) as Record<Direction8, SpriteRef[]>;
+
+/** Parado = frame neutro da direção (pés juntos). */
+export const PLAYER_IDLE_FRAMES: Record<Direction8, SpriteRef> =
+  Object.fromEntries(
+    DIRECTIONS.map((dir) => [dir, PLAYER_WALK_FRAMES[dir][PLAYER_IDLE_COL[dir]]]),
+  ) as Record<Direction8, SpriteRef>;
 
 /** Camisa/calça aprovados: camada de roupa registrada p/ depois. */
 export const PLAYER_CLOTHED_WALK_FRAMES: Record<Direction8, SpriteRef[]> =
@@ -202,12 +223,9 @@ export const PLAYER_CLOTHED_WALK_FRAMES: Record<Direction8, SpriteRef[]> =
  * cabelo, cor de pele e roupas entram depois como camadas separadas.
  */
 export const BASE_MANNEQUIN_WALK_FRAMES: Record<Direction8, SpriteRef[]> =
-  walkFramesForSheet('basemanequim');
+  PLAYER_WALK_FRAMES;
 
-/** Parado = frame do meio (coluna 1) do padrão 1x3. */
-const playerDirections = Object.fromEntries(
-  DIRECTIONS.map((dir) => [dir, PLAYER_WALK_FRAMES[dir][1]]),
-) as Record<Direction8, SpriteRef>;
+const playerDirections = PLAYER_IDLE_FRAMES;
 const mannequinDirections = playerDirections;
 const clothedDirections = Object.fromEntries(
   DIRECTIONS.map((dir) => [dir, PLAYER_CLOTHED_WALK_FRAMES[dir][1]]),
@@ -333,9 +351,9 @@ export const ASSET_CATALOG: readonly AssetEntry[] = [
     group: 'neutro',
     element: 'neutro',
     label: 'Base sem nada (manequim jogável, criador em camadas)',
-    sprite: PLAYER_WALK_FRAMES.S[1],
+    sprite: PLAYER_IDLE_FRAMES.S,
     directions: playerDirections,
-    topDown: PLAYER_WALK_FRAMES.S[1],
+    topDown: PLAYER_IDLE_FRAMES.S,
     topDownDirections: playerDirections,
     scale: 1,
     anchor: [0.5, 0.949],

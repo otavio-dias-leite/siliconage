@@ -1,16 +1,17 @@
 import {
   BASE_MANNEQUIN_WALK_FRAMES,
+  PLAYER_IDLE_FRAMES,
   PLAYER_WALK_FRAMES,
   type SpriteRef,
 } from './catalog/assets';
-import { walkFrame3Index, type Direction8 } from './Direction8';
+import { walkFrame8Index, type Direction8 } from './Direction8';
 import type { ChibiAnimState } from './types';
 
 /**
  * Sistema de camadas do personagem (docs/CAMADAS.md).
  *
  * Tudo é camada separada sobre os MESMOS eixos (célula, centro simétrico,
- * linha dos pés) e a MESMA animação 1x3 por direção:
+ * linha dos pés) e a MESMA animação 8 frames x 8 direções:
  *  - `base`: o corpo (player base de camisa/calça; no criador, a base
  *    sem nada/manequim recebe olhos, boca, cabelo, pele e roupas);
  *  - `cape`/`armor`: equipamento vestível (objetos próprios, ainda
@@ -43,18 +44,16 @@ export function isLayerEnabled(id: PlayerLayerId): boolean {
 const MOVING: ReadonlySet<ChibiAnimState> = new Set(['walk', 'run', 'dash']);
 
 /**
- * Frame da camada base: andando = ciclo 1x3 passo/meio/passo/meio;
- * parado (idle/ataque/etc.) = frame do meio. Direções do oeste já vêm
- * com flipX do manifesto (SW/W/NW espelham SE/E/NE).
+ * Frame da camada base: andando = ciclo de 8 frames da direção;
+ * parado (idle/ataque/etc.) = frame neutro da direção (pés juntos).
  */
 export function playerBaseFrameRef(
   direction: Direction8,
   animState: ChibiAnimState,
   gaitPhase: number,
 ): SpriteRef {
-  const frames = PLAYER_WALK_FRAMES[direction];
-  if (!MOVING.has(animState)) return frames[1];
-  return frames[walkFrame3Index(gaitPhase)];
+  if (!MOVING.has(animState)) return PLAYER_IDLE_FRAMES[direction];
+  return PLAYER_WALK_FRAMES[direction][walkFrame8Index(gaitPhase)];
 }
 
 /** Idem para a base sem nada (manequim do criador em camadas). */
@@ -63,7 +62,6 @@ export function baseMannequinFrameRef(
   animState: ChibiAnimState,
   gaitPhase: number,
 ): SpriteRef {
-  const frames = BASE_MANNEQUIN_WALK_FRAMES[direction];
-  if (!MOVING.has(animState)) return frames[1];
-  return frames[walkFrame3Index(gaitPhase)];
+  if (!MOVING.has(animState)) return PLAYER_IDLE_FRAMES[direction];
+  return BASE_MANNEQUIN_WALK_FRAMES[direction][walkFrame8Index(gaitPhase)];
 }

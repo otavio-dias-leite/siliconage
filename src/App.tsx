@@ -43,7 +43,6 @@ import { REGIONS } from './game/WorldRegions';
 import { isEmptyNatureStage } from './game/WorldStage';
 import type {
   ArmorId,
-  CameraMode,
   CharacterSlotData,
   EyeTone,
   GamePhase,
@@ -98,7 +97,7 @@ const INITIAL_HUD: HudState = {
   pointerLocked: false,
   animState: 'idle',
   direction: 'S',
-  cameraMode: 'third',
+  cameraMode: 'firered',
   armorId: 'none',
   weaponId: 'gothic_sword',
   ownedItems: ['none', 'gothic_sword'],
@@ -150,7 +149,6 @@ export default function App() {
   const [phase, setPhaseState] = useState<GamePhase>('title');
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
-  const [mouseSensitivity, setMouseSensitivity] = useState(1.0);
 
   const [user, setUser] = useState<User | null>(null);
   const [guestMode, setGuestMode] = useState(false);
@@ -681,15 +679,6 @@ export default function App() {
     engineRef.current?.setEquipment(armorId, weaponId);
   };
 
-  const handleSetCameraMode = (mode: CameraMode) => {
-    engineRef.current?.setCameraMode(mode);
-  };
-
-  const handleChangeSensitivity = (val: number) => {
-    setMouseSensitivity(val);
-    engineRef.current?.setMouseSensitivity(val);
-  };
-
   // Leaving a persona releases its Vercel presence lease before showing character selection.
   const handleLeavePersona = async (destination: 'characters' | 'title' = 'characters') => {
     const slot = activeSlotRef.current;
@@ -811,13 +800,11 @@ export default function App() {
               armorId: hud.armorId,
               weaponId: hud.weaponId,
             }}
-            onSetCameraMode={handleSetCameraMode}
             onSetEquipment={handleSetEquipment}
             onInteractNearby={() => engineRef.current?.interactNearby()}
             onOpenWorldMap={() => setPhase('worldmap')}
             onTogglePause={() => engineRef.current?.togglePause()}
             onToggleMute={() => engineRef.current?.toggleMute()}
-            onRequestMouseLock={() => engineRef.current?.requestMouseLock()}
             onTouchMove={(x, z, s) => engineRef.current?.setTouchMove(x, z, s)}
             onTouchJump={(p) => engineRef.current?.triggerTouchJump(p)}
             onTouchDash={() => engineRef.current?.triggerTouchDash()}
@@ -928,13 +915,9 @@ export default function App() {
       <OptionsModal
         open={optionsOpen}
         muted={hud.muted}
-        mouseSensitivity={mouseSensitivity}
-        cameraMode={hud.cameraMode}
         accountEmail={user?.email || (guestMode ? 'Modo Visitante (Local)' : null)}
         onClose={() => setOptionsOpen(false)}
         onToggleMute={() => engineRef.current?.toggleMute()}
-        onChangeSensitivity={handleChangeSensitivity}
-        onChangeCameraMode={handleSetCameraMode}
         onSignOut={handleSignOut}
       />
     </div>

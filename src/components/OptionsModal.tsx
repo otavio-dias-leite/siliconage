@@ -1,29 +1,20 @@
-import { LogOut, MousePointer, Volume2, VolumeX, X } from 'lucide-react';
-import type { CameraMode } from '../game/types';
+import { LogOut, Volume2, VolumeX, X } from 'lucide-react';
 
 interface OptionsModalProps {
   open: boolean;
   muted: boolean;
-  mouseSensitivity: number;
-  cameraMode: CameraMode;
   accountEmail: string | null;
   onClose: () => void;
   onToggleMute: () => void;
-  onChangeSensitivity: (val: number) => void;
-  onChangeCameraMode: (mode: CameraMode) => void;
   onSignOut: () => void;
 }
 
 export function OptionsModal({
   open,
   muted,
-  mouseSensitivity,
-  cameraMode,
   accountEmail,
   onClose,
   onToggleMute,
-  onChangeSensitivity,
-  onChangeCameraMode,
   onSignOut,
 }: OptionsModalProps) {
   if (!open) return null;
@@ -65,55 +56,6 @@ export function OptionsModal({
               {muted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
               {muted ? 'Mudo' : 'Ativo'}
             </button>
-          </div>
-
-          {/* Mouse Game Mode sensitivity */}
-          <div>
-            <div className="flex items-center justify-between mb-1.5">
-              <label htmlFor="mouse-sens-slider" className="font-bold text-white flex items-center gap-1.5">
-                <MousePointer className="w-3.5 h-3.5 text-amber-300" />
-                Sensibilidade do Mouse
-              </label>
-              <span className="sa-chip bg-stone-950 font-tabular text-xs text-amber-300">
-                {mouseSensitivity.toFixed(1)}x
-              </span>
-            </div>
-            <input
-              id="mouse-sens-slider"
-              type="range"
-              min="0.4"
-              max="2.2"
-              step="0.1"
-              value={mouseSensitivity}
-              onChange={(e) => onChangeSensitivity(Number(e.target.value))}
-              className="w-full accent-red-500 cursor-pointer"
-            />
-          </div>
-
-          {/* Camera mode selector */}
-          <div>
-            <p className="font-bold text-white mb-2">Modo de Câmera</p>
-            <div className="grid grid-cols-4 gap-2" role="group" aria-label="Modo de câmera">
-              {(
-                [
-                  { id: 'first', label: '1ª Pessoa' },
-                  { id: 'third', label: '3ª Pessoa' },
-                  { id: 'tactical', label: 'Tática' },
-                  { id: 'topdown', label: 'Top-Down' },
-                ] as const
-              ).map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  aria-pressed={cameraMode === m.id}
-                  data-active={cameraMode === m.id}
-                  onClick={() => onChangeCameraMode(m.id)}
-                  className="sa-tab cursor-pointer px-2 py-2.5 rounded-xl text-xs font-extrabold"
-                >
-                  {m.label}
-                </button>
-              ))}
-            </div>
           </div>
 
           {/* Account management */}

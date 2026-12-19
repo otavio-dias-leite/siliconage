@@ -121,3 +121,8 @@ export function walkFrame3Index(gaitPhase: number): number {
   const quarter = Math.floor((norm / (Math.PI * 2)) * WALK3_CYCLE.length);
   return WALK3_CYCLE[quarter % WALK3_CYCLE.length];
 }
+
+/** Padrão 8 frames: ciclo completo da passada, um frame por oitavo. */
+export function walkFrame8Index(gaitPhase: number): number {
+  return walkFrameIndex(gaitPhase, 8);
+}

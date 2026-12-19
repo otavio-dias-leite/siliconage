@@ -27,7 +27,8 @@ Sheets (`sprite.sheet` no catálogo = nome do módulo em
 | `props` | 5×4 | 160×160 | árvores, cogumelos, cristais, baús, barril, lanterna, tocha, caixa, ponte, tronco, fogueira, pedra rúnica (tudo kind `decoration`) |
 | `decorations` | 4×3 | 192×192 | bancada de bar, banco, mesa, bigorna, forja, prateleira, cama, cerca, pedra, caneca, frasco, escada (mobiliário desenhado 2D + cerca/escada recortadas; ver `docs/DECORACAO-GRUPOS.md`) |
 | `ground` | 4×3 | 192×160 | grama, terra, pedra, praça, areia, magma, água, ponte, planalto, floresta, madeira, metal |
-| `basemanequim` | 3×5 | 448×448 | **player jogável**: base sem nada/manequim (careca, sem olhos/boca/cabelo, docs/CAMADAS.md): linhas S/SE/E/NE/N, colunas passo/meio/passo; SW/W/NW por flip |
+| `basefirered` | 8×8 | 256×256 | **player jogável**: base sem nada/manequim (careca, sem olhos/boca/cabelo, docs/CAMADAS.md): 8 direções (S/SE/E/NE/N/NW/W/SW) x 8 frames, vista top-down 3/4 estilo FireRed |
+| `basemanequim` | 3×5 | 448×448 | base sem nada antiga (preguiçosa, fora do bundle): linhas S/SE/E/NE/N, colunas passo/meio/passo; SW/W/NW por flip |
 | `playerbase` | 3×5 | 448×448 | camisa/calça aprovados como camada de roupa futura; mesmo layout/eixos, carregamento preguiçoso |
 
 Total: 82 entradas no catálogo (ground 12, establishment 8, decoration 30,

@@ -32,7 +32,9 @@ zero** (não recortada), super deformed, 5 direções desenhadas **numa
 imagem só** para ser o mesmo personagem, fundo transparente, eixos
 sincronizados e simétricos.
 
-- Sheet web: `basemanequim` (grade 3×5, célula 448, WebP em data URI),
+- Sheet web jogável: `basefirered` (grade 8×8, célula 256, WebP em data URI,
+  8 direções x 8 frames, scripts/build-base-firered-sheet.py); `basemanequim`
+  (3×5) continua registrada, preguiçosa.
   gerada por `scripts/build-base-manequim-sheet.py` a partir de
   `base-sem-nada-5direcoes-transparente.png`, frames recentrados nos
   eixos padrão (mesma altura, centro simétrico, mesma linha dos pés).
@@ -75,3 +77,11 @@ olhos, boca, cabelo, cor de pele e roupas.
    geração nova.
 4. Item de mão é item, não equipamento: sprite só do item, sem mão
    desenhada, sincronizado com a mão (grip anchor).
+
+## Câmera
+
+Vista de horizonte por padrão (vendo o horizonte do campo). Ao andar
+para cima (norte/W), a câmera transiciona suave para top-down 3/4
+estilo Pokémon FireRed (alta, levemente de frente — nunca full de
+cima, sprite sempre em pé); ao parar ou voltar, retorna ao horizonte.
+Sem botões de câmera, sem zoom, sem girar com o mouse.

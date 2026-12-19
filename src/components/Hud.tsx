@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
 import {
-  Camera,
   Coins,
   Compass,
   DoorOpen,
@@ -10,7 +9,6 @@ import {
   Heart,
   Map as MapIcon,
   MessageSquare,
-  MousePointer,
   Pause,
   ScrollText,
   Shield,
@@ -30,7 +28,6 @@ import { BEACON_PALETTE } from '../game/WorldRegions';
 import { isEmptyNatureStage } from '../game/WorldStage';
 import type {
   ArmorId,
-  CameraMode,
   CharacterAppearance,
   HeldItemId,
   HudState,
@@ -39,13 +36,11 @@ import type {
 interface HudProps {
   hud: HudState;
   appearance: CharacterAppearance;
-  onSetCameraMode: (mode: CameraMode) => void;
   onSetEquipment: (armorId: ArmorId, weaponId: HeldItemId) => void;
   onInteractNearby: () => void;
   onOpenWorldMap: () => void;
   onTogglePause: () => void;
   onToggleMute: () => void;
-  onRequestMouseLock: () => void;
   onTouchMove: (x: number, z: number, sprint: boolean) => void;
   onTouchJump: (pressed: boolean) => void;
   onTouchDash: () => void;
@@ -94,13 +89,11 @@ function PortraitBadge({ appearance }: { appearance: CharacterAppearance }) {
 export function Hud({
   hud,
   appearance,
-  onSetCameraMode,
   onSetEquipment,
   onInteractNearby,
   onOpenWorldMap,
   onTogglePause,
   onToggleMute,
-  onRequestMouseLock,
   onTouchMove,
   onTouchJump,
   onTouchDash,
@@ -114,9 +107,6 @@ export function Hud({
   const death = hud as HudState & { isDead?: boolean; respawnInSec?: number };
   const isDead = death.isDead === true || hud.hp <= 0;
   const respawnInSec = typeof death.respawnInSec === 'number' ? Math.max(0, Math.ceil(death.respawnInSec)) : null;
-  // 'topdown' pode ainda não estar no union CameraMode: tratar como string extra.
-  const cameraMode = hud.cameraMode as string;
-
   const hpPct = Math.min(100, Math.round((hud.hp / Math.max(1, hud.maxHp)) * 100));
   const hungerPct = Math.min(100, Math.max(0, Math.round(hud.hunger)));
   const xpPct = Math.min(100, Math.round((hud.xp / Math.max(1, hud.xpToNext)) * 100));
@@ -470,50 +460,6 @@ export function Hud({
               })}
             </div>)}
 
-            {!isEmptyNatureStage() && (<div className="pointer-events-auto flex flex-wrap items-center justify-end gap-1.5">
-              <button
-                type="button"
-                onClick={onRequestMouseLock}
-                className={`ink-button cursor-pointer flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold ${
-                  hud.pointerLocked ? 'text-emerald-300 border-emerald-500' : 'text-stone-200'
-                }`}
-              >
-                <MousePointer className="w-3.5 h-3.5" />
-                {hud.pointerLocked ? 'Modo Mouse Ativo (ESC solta)' : 'Modo Mouse Livre'}
-              </button>
-
-              <div
-                className="sa-panel rounded-2xl p-1 flex items-center gap-1"
-                role="group"
-                aria-label="Modo de câmera"
-              >
-                <Camera className="w-3.5 h-3.5 text-stone-400 mx-1 hidden sm:block" />
-                {(
-                  [
-                    { id: 'first', label: '1ª Pessoa' },
-                    { id: 'third', label: '3ª Pessoa' },
-                    { id: 'tactical', label: 'Tática' },
-                    // Câmera de cima (frente engine): cast mantém compatibilidade
-                    // enquanto 'topdown' não entra no union CameraMode.
-                    { id: 'topdown', label: 'Top-Down' },
-                  ] as const
-                ).map((cam) => (
-                  <button
-                    key={cam.id}
-                    type="button"
-                    aria-pressed={cameraMode === cam.id}
-                    onClick={() => onSetCameraMode(cam.id as CameraMode)}
-                    className={`cursor-pointer px-2.5 py-1.5 rounded-md text-[11px] font-bold transition-colors ${
-                      cameraMode === cam.id
-                        ? 'bg-red-700 text-white shadow-[inset_0_1px_0_rgba(255,195,195,0.4)]'
-                        : 'text-stone-300 hover:bg-stone-800'
-                    }`}
-                  >
-                    {cam.label}
-                  </button>
-                ))}
-              </div>
-            </div>)}
           </div>
         </div>
 

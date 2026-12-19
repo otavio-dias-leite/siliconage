@@ -4,7 +4,7 @@ import equipmentSheet from '../assets/images/grande/equipment';
 import establishmentsSheet from '../assets/images/grande/establishments';
 import groundSheet from '../assets/images/grande/ground';
 import npcsSheet from '../assets/images/grande/npcs';
-import baseMannequinSheet from '../assets/images/grande/basemanequim';
+import baseFireRedSheet from '../assets/images/grande/basefirered';
 import propsSheet from '../assets/images/grande/props';
 import slimesSheet from '../assets/images/grande/slimes';
 import vehiclesSheet from '../assets/images/grande/vehicles';
@@ -242,7 +242,7 @@ const SHEET_DATA_URIS: Record<string, string> = {
   establishments: establishmentsSheet,
   ground: groundSheet,
   npcs: npcsSheet,
-  basemanequim: baseMannequinSheet,
+  basefirered: baseFireRedSheet,
   props: propsSheet,
   slimes: slimesSheet,
   vehicles: vehiclesSheet,
@@ -255,6 +255,7 @@ const SHEET_DATA_URIS: Record<string, string> = {
  */
 const LAZY_SHEETS: Record<string, () => Promise<{ default: string }>> = {
   playerbase: () => import('../assets/images/grande/playerbase'),
+  basemanequim: () => import('../assets/images/grande/basemanequim'),
 };
 
 function sheetImage(sheet: string): HTMLImageElement | null {

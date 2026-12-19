@@ -24,7 +24,6 @@ import {
   INTERIORS,
   PLAZA_BEACON,
   REGIONS,
-  cameraModeFromDistance,
   detectRegionAt,
   findNearbyNpc,
   findNearbyPortal,
@@ -135,9 +134,13 @@ const CAMERA_MODE_TARGETS: Record<CameraMode, { dist: number; pitch: number }> =
   first: { dist: 0.4, pitch: 0.04 },
   third: { dist: 11.2, pitch: 0.28 },
   tactical: { dist: 23.5, pitch: 0.88 },
-  // Vista superior: câmera bem acima olhando p/ baixo (8 superiores).
   topdown: { dist: 30, pitch: 1.38 },
+  // Padrão do Otávio: vista de horizonte; ao andar para cima (norte),
+  // transiciona p/ top-down 3/4 estilo FireRed (nunca full de cima).
+  firered: { dist: 11.2, pitch: 0.28 },
 };
+const CAMERA_HORIZON = { dist: 11.2, pitch: 0.28 };
+const CAMERA_TOPDOWN_FIRERED = { dist: 17, pitch: 1.02 };
 
 /**
  * Iluminação/fog por região (polimento): cada bioma tem clima próprio e
@@ -301,13 +304,13 @@ export class SiliconAgeEngine {
   private hungerWarned = false;
 
   // Camera state
-  private cameraMode: CameraMode = 'third';
+  private cameraMode: CameraMode = 'firered';
   private cameraYaw = 0;
   private targetCameraYaw = 0;
-  private cameraDist = CAMERA_MODE_TARGETS.third.dist;
-  private targetCameraDist = CAMERA_MODE_TARGETS.third.dist;
-  private cameraPitch = CAMERA_MODE_TARGETS.third.pitch;
-  private targetCameraPitch = CAMERA_MODE_TARGETS.third.pitch;
+  private cameraDist = CAMERA_HORIZON.dist;
+  private targetCameraDist = CAMERA_HORIZON.dist;
+  private cameraPitch = CAMERA_HORIZON.pitch;
+  private targetCameraPitch = CAMERA_HORIZON.pitch;
   private fpPitch = 0.02;
   private targetFpPitch = 0.02;
   private mouseSensitivity = 1.0;
@@ -624,12 +627,8 @@ export class SiliconAgeEngine {
         this.dashQueued = true;
       } else if (code === 'KeyJ' || code === 'KeyF') {
         this.attackQueued = true;
-      } else if (code === 'KeyC') {
-        this.cycleCameraMode();
       } else if (code === 'Tab') {
         e.preventDefault();
-        if (this.pointerLocked) this.exitMouseLock();
-        else this.requestMouseLock();
       }
     }
 
@@ -681,64 +680,24 @@ export class SiliconAgeEngine {
       return;
     }
 
-    if (e.pointerType === 'mouse' && e.button === 0) {
-      this.requestMouseLock();
-    }
-
     this.draggingCamera = true;
     this.dragStartX = e.clientX;
     this.dragStartY = e.clientY;
     this.dragMoved = false;
   };
 
-  private onMouseMove = (e: MouseEvent) => {
-    if (!this.pointerLocked || this.phase !== 'playing' || this.activeNpcId) return;
-    const dx = THREE.MathUtils.clamp(e.movementX || 0, -180, 180);
-    const dy = THREE.MathUtils.clamp(e.movementY || 0, -180, 180);
-    const sens = 0.0028 * this.mouseSensitivity;
-
-    this.targetCameraYaw -= dx * sens;
-    if (this.cameraMode === 'first') {
-      this.targetFpPitch = THREE.MathUtils.clamp(
-        this.targetFpPitch - dy * sens * 0.85,
-        -0.78,
-        0.78,
-      );
-    } else {
-      this.targetCameraPitch = THREE.MathUtils.clamp(
-        this.targetCameraPitch + dy * sens * 0.72,
-        0.12,
-        1.15,
-      );
-    }
+  private onMouseMove = (_e: MouseEvent) => {
+    // Câmera fixa (horizonte/top-down ao subir): mouse não gira a vista.
   };
 
   private onPointerMove = (e: PointerEvent) => {
-    if (this.pointerLocked || !this.draggingCamera || this.phase !== 'playing' || this.activeNpcId) {
+    if (!this.draggingCamera || this.phase !== 'playing' || this.activeNpcId) {
       return;
     }
+    // Só registra arrasto (clique x arrasto); câmera não gira.
     const dx = e.clientX - this.dragStartX;
     const dy = e.clientY - this.dragStartY;
     if (Math.abs(dx) > 4 || Math.abs(dy) > 4) this.dragMoved = true;
-    if (this.dragMoved) {
-      const sens = 0.006 * this.mouseSensitivity;
-      this.targetCameraYaw -= dx * sens;
-      if (this.cameraMode === 'first') {
-        this.targetFpPitch = THREE.MathUtils.clamp(
-          this.targetFpPitch - dy * sens * 0.7,
-          -0.78,
-          0.78,
-        );
-      } else {
-        this.targetCameraPitch = THREE.MathUtils.clamp(
-          this.targetCameraPitch + dy * sens * 0.65,
-          0.12,
-          this.cameraMode === 'topdown' ? 1.48 : 1.15,
-        );
-      }
-      this.dragStartX = e.clientX;
-      this.dragStartY = e.clientY;
-    }
   };
 
   private onPointerUp = (e: PointerEvent) => {
@@ -750,28 +709,8 @@ export class SiliconAgeEngine {
   };
 
   private onWheel = (e: WheelEvent) => {
-    if (this.phase !== 'playing' || this.activeNpcId) return;
-    e.preventDefault();
-    if (this.cameraMode === 'topdown') {
-      this.targetCameraDist = THREE.MathUtils.clamp(
-        this.targetCameraDist + e.deltaY * 0.03,
-        18,
-        42,
-      );
-      return;
-    }
-    const nextDist = THREE.MathUtils.clamp(this.targetCameraDist + e.deltaY * 0.015, 0.2, 34.0);
-    this.targetCameraDist = nextDist;
-    const nextMode = cameraModeFromDistance(nextDist);
-    if (nextMode !== this.cameraMode) {
-      this.cameraMode = nextMode;
-      if (nextMode === 'tactical') {
-        this.targetCameraPitch = Math.max(this.targetCameraPitch, 0.78);
-      } else if (nextMode === 'third') {
-        this.targetCameraPitch = THREE.MathUtils.clamp(this.targetCameraPitch, 0.16, 0.56);
-      }
-      this.emitHud();
-    }
+    // Sem zoom: a vista é horizonte, ou top-down ao andar para cima.
+    if (this.phase === 'playing') e.preventDefault();
   };
 
   private handleResize() {
@@ -911,7 +850,7 @@ export class SiliconAgeEngine {
 
     this.cameraYaw = 0;
     this.targetCameraYaw = 0;
-    this.setCameraMode('third');
+    this.setCameraMode('firered');
     this.setPhase('playing');
     this.emitHud();
   }
@@ -1280,19 +1219,22 @@ export class SiliconAgeEngine {
     this.emitHud();
   }
 
-  public setCameraMode(mode: CameraMode) {
-    this.cameraMode = mode;
-    const cfg = CAMERA_MODE_TARGETS[mode];
-    this.targetCameraDist = cfg.dist;
-    if (mode === 'first') this.targetFpPitch = 0.02;
-    else this.targetCameraPitch = cfg.pitch;
+  /**
+   * Câmera única do Otávio: horizonte por padrão; andando para cima
+   * (norte), sobe p/ top-down 3/4 estilo FireRed e volta ao parar.
+   * Os modos antigos ficam no código, inacessíveis nesta fase.
+   */
+  public setCameraMode(_mode: CameraMode) {
+    this.cameraMode = 'firered';
+    this.cameraYaw = 0;
+    this.targetCameraYaw = 0;
+    this.targetCameraDist = CAMERA_HORIZON.dist;
+    this.targetCameraPitch = CAMERA_HORIZON.pitch;
     this.emitHud();
   }
 
   public cycleCameraMode() {
-    const order: CameraMode[] = ['third', 'first', 'tactical', 'topdown'];
-    const next = order[(order.indexOf(this.cameraMode) + 1) % order.length];
-    this.setCameraMode(next);
+    this.setCameraMode('firered');
   }
 
   public setMouseSensitivity(val: number) {
@@ -1813,7 +1755,7 @@ export class SiliconAgeEngine {
       const diff = normalizeAngle(entry.targetFacing - entry.state.facingAngle);
       entry.state.facingAngle = normalizeAngle(entry.state.facingAngle + diff * lerpAlpha);
       if (moveDist > 0.05) {
-        entry.state.gaitPhase = (entry.state.gaitPhase + moveDist * 1.4) % (Math.PI * 2);
+        entry.state.gaitPhase = (entry.state.gaitPhase + moveDist * 2.55) % (Math.PI * 2);
       }
       // Separação visual: ninguém fica dentro do outro no spawn.
       const sepDx = entry.state.x - this.player.x;
@@ -1826,7 +1768,7 @@ export class SiliconAgeEngine {
       }
       const dir = resolveSpriteDirection(entry.state.facingAngle, this.cameraYaw);
       const gy = groundHeightAt(entry.state.x, entry.state.z, entry.location);
-      entry.actor.update(entry.state, dir, this.camera, gy, entry.appearance, sameLocation, { topDown: this.cameraMode === 'topdown' });
+      entry.actor.update(entry.state, dir, this.camera, gy, entry.appearance, sameLocation, { topDown: false });
     }
   }
 
@@ -1909,7 +1851,7 @@ export class SiliconAgeEngine {
       }
 
       if (!isEmptyNatureStage()) {
-        this.world.update(this.elapsed, dt, this.camera, this.location, this.cameraMode === 'topdown', this.sceneBgColor);
+        this.world.update(this.elapsed, dt, this.camera, this.location, false, this.sceneBgColor);
         this.slimes.root.visible = this.location === 'overworld';
         this.worldContent.update(this.elapsed, this.camera, this.location, this.currentRegion);
       }
@@ -1957,6 +1899,14 @@ export class SiliconAgeEngine {
         }
 
         const events = stepPlayerPhysics(this.player, input, this.cameraYaw, dt, this.location);
+
+        // Vista: horizonte por padrão; andando para cima (norte, moveZ>0)
+        // a câmera sobe p/ top-down FireRed; parar/voltar retorna.
+        const goingUp = input.moveZ > 0.35 && !this.isDead;
+        const camTarget = goingUp ? CAMERA_TOPDOWN_FIRERED : CAMERA_HORIZON;
+        this.targetCameraDist = camTarget.dist;
+        this.targetCameraPitch = camTarget.pitch;
+        this.targetCameraYaw = 0;
 
         // Alpha 1.0 survival: fome drena; zerada, drena a vida.
         // No campo vazio ainda não há comida: fome não drena.
@@ -2375,7 +2325,7 @@ export class SiliconAgeEngine {
 
         this.localActor.setNameTagVisible(this.cameraMode !== 'first');
         this.lastDirection = resolveSpriteDirection(this.player.facingAngle, this.cameraYaw);
-        const topDown = this.cameraMode === 'topdown';
+        const topDown = false; // sprite sempre em pé (FireRed), nunca deitado
         this.localActor.update(
           this.player,
           this.lastDirection,
