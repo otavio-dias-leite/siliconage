@@ -441,67 +441,32 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    function isValidLegacyWorldPresence(data, playerId) {
+    // World chat: plain-text global/region messages. A sender must be
+    // authenticated and hold the character's presence lease (checked in the
+    // match block below), so nobody can chat as a character they do not
+    // currently control. Text is length-capped and markup-free; React also
+    // escapes it when rendering.
+    function isValidWorldChat(data) {
       return data.keys().hasAll([
-          'uid', 'characterName', 'region', 'location', 'x', 'y', 'z',
-          'facingAngle', 'animState', 'armorId', 'weaponId',
-          'hairTone', 'eyeTone', 'active', 'updatedAt'
+          'uid', 'characterId', 'sessionId', 'characterName', 'scope', 'region', 'text', 'createdAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'characterName', 'region', 'location', 'x', 'y', 'z',
-          'facingAngle', 'animState', 'armorId', 'weaponId',
-          'hairTone', 'eyeTone', 'active', 'updatedAt'
+          'uid', 'characterId', 'sessionId', 'characterName', 'scope', 'region', 'text', 'createdAt'
         ])
+        && data.uid is string
+        && data.uid.size() >= 1
+        && data.uid.size() <= 128
+        && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
         && data.uid == request.auth.uid
-        && data.uid == playerId
-        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 24
-        && isValidRegion(data.region)
-        && isValidLocation(data.location)
-        && data.x is number && data.x >= -600 && data.x <= 2600
-        && data.y is number && data.y >= -100 && data.y <= 300
-        && data.z is number && data.z >= -600 && data.z <= 600
-        && data.facingAngle is number && data.facingAngle >= -10 && data.facingAngle <= 10
-        && data.animState is string && data.animState in ['idle', 'walk', 'run', 'jump', 'fall', 'land', 'dash', 'attack']
-        && data.armorId is string && data.armorId in ['none', 'gothic_plate']
-        && isValidHeldItem(data.weaponId)
-        && data.hairTone is string && data.hairTone in ['obsidian', 'ash', 'crimson', 'ivory']
-        && data.eyeTone is string && data.eyeTone in ['crimson', 'cyan', 'amber', 'emerald']
-        && data.active == true
-        && data.updatedAt is timestamp;
-    }
-
-    // Transitional validator for the previous client, whose presence document
-    // was `world_presence/{uid}_slot_{0-3}` without a characterId field.
-    // Remove once every deployed client writes the characterId format.
-    function isValidLegacySlotPresence(data, docId) {
-      return data.keys().hasAll([
-          'uid', 'playerId', 'sessionId', 'characterName', 'region', 'location', 'x', 'y', 'z',
-          'facingAngle', 'animState', 'armorId', 'weaponId',
-          'hairTone', 'eyeTone', 'active', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'uid', 'playerId', 'sessionId', 'characterName', 'region', 'location', 'x', 'y', 'z',
-          'facingAngle', 'animState', 'armorId', 'weaponId',
-          'hairTone', 'eyeTone', 'active', 'updatedAt'
-        ])
-        && data.uid == request.auth.uid
-        && data.playerId == docId
-        && data.playerId.matches('^' + request.auth.uid + '_slot_[0-3]$')
+        && data.characterId is string
+        && data.characterId.matches('^[a-zA-Z0-9_\\-]{8,128}$')
         && data.sessionId is string && data.sessionId.size() >= 8 && data.sessionId.size() <= 128
         && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 24
+        && data.scope is string && data.scope in ['global', 'region']
         && isValidRegion(data.region)
-        && isValidLocation(data.location)
-        && data.x is number && data.x >= -600 && data.x <= 2600
-        && data.y is number && data.y >= -100 && data.y <= 300
-        && data.z is number && data.z >= -600 && data.z <= 600
-        && data.facingAngle is number && data.facingAngle >= -10 && data.facingAngle <= 10
-        && data.animState is string && data.animState in ['idle', 'walk', 'run', 'jump', 'fall', 'land', 'dash', 'attack']
-        && data.armorId is string && data.armorId in ['none', 'gothic_plate']
-        && isValidHeldItem(data.weaponId)
-        && data.hairTone is string && data.hairTone in ['obsidian', 'ash', 'crimson', 'ivory']
-        && data.eyeTone is string && data.eyeTone in ['crimson', 'cyan', 'amber', 'emerald']
-        && data.active is bool
-        && data.updatedAt is timestamp;
+        && data.text is string && data.text.size() >= 1 && data.text.size() <= 240
+        && data.text.matches('^[^<>]+$')
+        && data.createdAt is timestamp;
     }
 
     match /world_presence/{characterId} {
@@ -509,16 +474,12 @@ service cloud.firestore {
       allow get: if isSignedIn() && (resource == null || resource.data.active == true);
       allow list: if isSignedIn() && resource.data.active == true;
 
-      // New clients claim `world_presence/{characterId}`. The legacy
-      // per-account-slot document is still accepted during the transition so
-      // already-deployed clients keep working until they update.
+      // Only `world_presence/{characterId}` may be claimed. Legacy
+      // per-account/per-slot documents are no longer accepted: they bypassed
+      // the one-session-per-character lease and duplicated roster entries.
       allow create: if isSignedIn()
         && incoming().updatedAt == request.time
-        && (
-          isValidLegacyWorldPresence(incoming(), characterId)
-          || isValidLegacySlotPresence(incoming(), characterId)
-          || isValidWorldPresence(incoming(), characterId)
-        );
+        && isValidWorldPresence(incoming(), characterId);
 
       // A character lease belongs to one browser session, not merely to an
       // account: renewal requires the same uid + characterId + sessionId.
@@ -534,38 +495,20 @@ service cloud.firestore {
           'animState', 'armorId', 'weaponId', 'hairTone', 'eyeTone',
           'playerId', 'sessionId', 'active', 'updatedAt'
         ])
+        && existing().keys().hasAny(['characterId'])
+        && isValidWorldPresence(incoming(), characterId)
+        && existing().uid == request.auth.uid
+        && existing().characterId == incoming().characterId
         && (
-          (
-            existing().keys().hasAny(['characterId'])
-            && isValidWorldPresence(incoming(), characterId)
-            && existing().uid == request.auth.uid
-            && existing().characterId == incoming().characterId
-            && (
-              existing().sessionId == incoming().sessionId
-              || existing().active == false
-              || existing().updatedAt < request.time - duration.value(5, 's')
-            )
-          )
-          || (
-            // Transitional legacy slot document, same session/expiry rules.
-            !existing().keys().hasAny(['characterId'])
-            && isValidLegacySlotPresence(incoming(), characterId)
-            && existing().uid == request.auth.uid
-            && (
-              existing().sessionId == incoming().sessionId
-              || existing().active == false
-              || existing().updatedAt < request.time - duration.value(5, 's')
-            )
-          )
+          existing().sessionId == incoming().sessionId
+          || existing().active == false
+          || existing().updatedAt < request.time - duration.value(5, 's')
         );
 
-      // New-format leases are released with a soft update (active == false)
-      // by the owning session, never deleted, so a stale tab cannot delete a
-      // newer session's reservation. Legacy documents may still be deleted
-      // by their owner during the transition.
-      allow delete: if isSignedIn()
-        && resource.data.uid == request.auth.uid
-        && !resource.data.keys().hasAny(['characterId']);
+      // Leases are released with a soft update (active == false) by the
+      // owning session, never deleted, so a stale tab cannot delete a newer
+      // session's reservation.
+      allow delete: if false;
     }
 
     // Shared Live Elemental Slimes — combat by ANY player updates slime HP & respawn for ALL players!
@@ -626,6 +569,26 @@ service cloud.firestore {
 
       allow update: if false;
       allow delete: if false;
+    }
+    // World Chat — global and per-region plain-text messages for players in
+    // the world. Reading requires sign-in; sending additionally requires
+    // holding the character's active presence lease with the same session,
+    // so a second session of the same character cannot chat as it either.
+    match /world_chat/{messageId} {
+      allow get, list: if isSignedIn();
+
+      allow create: if isSignedIn()
+        && isValidId(messageId)
+        && isValidWorldChat(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/world_presence/$(incoming().characterId))
+        && get(/databases/$(database)/documents/world_presence/$(incoming().characterId)).data.uid == request.auth.uid
+        && get(/databases/$(database)/documents/world_presence/$(incoming().characterId)).data.sessionId == incoming().sessionId
+        && get(/databases/$(database)/documents/world_presence/$(incoming().characterId)).data.active == true;
+
+      // Messages are immutable; only their author may delete them.
+      allow update: if false;
+      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
     }
   }
 }

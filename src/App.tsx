@@ -8,6 +8,7 @@ import { Hud } from './components/Hud';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { OptionsModal } from './components/OptionsModal';
 import { TitleScreen } from './components/TitleScreen';
+import { WorldChat } from './components/WorldChat';
 import { WorldMapScreen } from './components/WorldMapScreen';
 import {
   SiliconAgeEngine,
@@ -724,6 +725,13 @@ export default function App() {
             onTouchJump={(p) => engineRef.current?.triggerTouchJump(p)}
             onTouchDash={() => engineRef.current?.triggerTouchDash()}
             onTouchAttack={() => engineRef.current?.triggerTouchAttack()}
+          />
+          <WorldChat
+            uid={user && !guestMode ? user.uid : null}
+            characterId={activeSlot?.characterId ?? null}
+            characterName={hud.characterName}
+            region={hud.region}
+            regionLabel={REGIONS[hud.region].name}
           />
           <NpcDialogueModal
             npcId={hud.activeNpcId}

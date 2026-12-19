@@ -14,6 +14,7 @@ import {
   type User,
 } from 'firebase/auth';
 import {
+  addDoc,
   collection,
   deleteDoc,
   doc,
@@ -23,6 +24,7 @@ import {
   getFirestore,
   limit,
   onSnapshot,
+  orderBy,
   query,
   runTransaction,
   serverTimestamp,
@@ -35,10 +37,18 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
   canDeletePresenceLease,
+  isDisplayablePresence,
   isValidCharacterId,
   resolveCharacterId,
   shouldApplySave,
 } from './MultiplayerLease';
+import {
+  CHAT_HISTORY_LIMIT,
+  CHAT_MAX_NAME_LENGTH,
+  validateChatMessage,
+  type WorldChatMessage,
+  type WorldChatScope,
+} from './WorldChat';
 import type {
   BeaconColorId,
   CharacterSlotData,
@@ -434,15 +444,34 @@ export async function publishWorldPresence(
 
   try {
     await runTransaction(presence.firestore, async (transaction) => {
-      // Firestore Security Rules enforce the lease using server time. Do not
-      // compare server timestamps with the browser clock (clock skew is common).
-      await transaction.get(ref);
+      // Firestore Security Rules enforce the lease using server time; this
+      // read only turns the common conflict into a clear message instead of
+      // a generic permission error. The rules remain the real enforcement:
+      // same account + same character in another session is refused, while
+      // a different character of the same account has its own document.
+      const current = await transaction.get(ref);
+      if (current.exists()) {
+        const d = current.data();
+        const ts = d.updatedAt as Timestamp | null;
+        const updatedAtMs = ts?.toMillis ? ts.toMillis() : 0;
+        const heldByOtherSession =
+          d.active === true &&
+          typeof d.sessionId === 'string' &&
+          d.sessionId !== sessionId &&
+          // Fresh lease, or a timestamp ahead of this clock (skew): treat as
+          // held. An expired lease falls through and the rules allow takeover.
+          Date.now() - updatedAtMs < 5_000;
+        if (heldByOtherSession) {
+          throw new Error('Este personagem já está em uso em outra sessão. Feche a outra aba/sessão ou aguarde alguns segundos e tente novamente. Personagens diferentes da mesma conta podem jogar ao mesmo tempo.');
+        }
+      }
       transaction.set(ref, values);
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('já está em uso em outra sessão')) throw error;
     if (message.includes('Missing or insufficient permissions')) {
-      throw new Error('Este personagem já está em uso em outra sessão, ou o Firebase recusou a reserva multiplayer. Feche a outra sessão e tente novamente.');
+      throw new Error('Este personagem já está em uso em outra sessão. Feche a outra aba/sessão ou aguarde alguns segundos e tente novamente. Personagens diferentes da mesma conta podem jogar ao mesmo tempo.');
     }
     throw error;
   }
@@ -480,13 +509,20 @@ export async function clearWorldPresence(uid: string, characterId: string): Prom
 
 /**
  * Subscribes in real time (`onSnapshot`) to ALL active online players in the shared world & interiors!
+ *
+ * Only current-format presence documents (`world_presence/{characterId}`)
+ * are displayed or counted. Legacy per-account / per-slot documents left
+ * behind by pre-P0 clients are ignored, so the same account can never show
+ * up duplicated in the roster. A periodic re-emit also drops players whose
+ * lease stopped renewing even when no new snapshot arrives.
  */
 export function subscribeWorldPresence(
-  myUid: string,
+  _myUid: string,
   onPlayers: (players: RemotePlayerPresence[]) => void,
 ): Unsubscribe {
   let unsubscribe: Unsubscribe | null = null;
   let cancelled = false;
+  let pruneTimer: ReturnType<typeof setInterval> | null = null;
 
   void getWorldPresenceContext()
     .then((presence) => {
@@ -502,66 +538,92 @@ export function subscribeWorldPresence(
       // comparing the server timestamp with the local clock: any clock skew above the
       // stale window used to hide every other player.
       const lastChange = new Map<string, { stamp: number; seenAt: number }>();
+      let latestDocs: Array<{ id: string; data: Record<string, unknown> }> = [];
+
+      const emit = () => {
+        const now = Date.now();
+        const remotes: RemotePlayerPresence[] = [];
+        const liveIds = new Set<string>();
+        for (const { id, data: d } of latestDocs) {
+          const ts = d.updatedAt as Timestamp | null;
+          const stamp = ts?.toMillis ? ts.toMillis() : 0;
+          const known = lastChange.get(id);
+          let changeAgeMs: number;
+          if (!known) {
+            // First sight: discard only clearly abandoned records (tolerates large skew).
+            if (stamp && now - stamp > PRESENCE_ABANDONED_MS) continue;
+            lastChange.set(id, { stamp, seenAt: now });
+            changeAgeMs = 0;
+          } else if (known.stamp !== stamp) {
+            known.stamp = stamp;
+            known.seenAt = now;
+            changeAgeMs = 0;
+          } else {
+            changeAgeMs = now - known.seenAt;
+          }
+
+          // Legacy/malformed documents and this exact session never render
+          // as remote players and never count toward the online total.
+          // Other characters of the same account (own characterId/session)
+          // remain visible, as they may legitimately play simultaneously.
+          if (!isDisplayablePresence(
+            {
+              docId: id,
+              uid: d.uid,
+              characterId: d.characterId,
+              playerId: d.playerId,
+              sessionId: d.sessionId,
+              active: d.active,
+            },
+            getWorldSessionId(),
+            changeAgeMs,
+          )) continue;
+          liveIds.add(id);
+          remotes.push({
+            uid: String(d.uid),
+            playerId: String(d.playerId),
+            characterId: d.characterId as string,
+            characterName: String(d.characterName || 'Viajante'),
+            region: (d.region as RegionId) || 'meadow',
+            location: (d.location as LocationId) || 'overworld',
+            x: Number(d.x) || 0,
+            y: Number(d.y) || 0,
+            z: Number(d.z) || 0,
+            facingAngle: Number(d.facingAngle) || 0,
+            animState: (d.animState as ChibiAnimState) || 'idle',
+            armorId: (d.armorId as CharacterSlotData['armorId']) || 'none',
+            weaponId: (d.weaponId as HeldItemId) || 'none',
+            hairTone: (d.hairTone as CharacterSlotData['hairTone']) || 'obsidian',
+            eyeTone: (d.eyeTone as CharacterSlotData['eyeTone']) || 'crimson',
+            active: true,
+            updatedAtMs: now,
+          });
+        }
+        for (const id of lastChange.keys()) {
+          if (!liveIds.has(id) && !latestDocs.some((doc) => doc.id === id)) {
+            lastChange.delete(id);
+          }
+        }
+        onPlayers(remotes);
+      };
 
       unsubscribe = onSnapshot(
         liveQuery,
         (snapshot) => {
-          const now = Date.now();
-          const remotes: RemotePlayerPresence[] = [];
-          const liveIds = new Set<string>();
-          snapshot.forEach((docSnap) => {
-            const d = docSnap.data();
-            // Ignore only this exact browser session. Other slots on the same
-            // account remain visible and are protected by their own lease.
-            if (d.sessionId === getWorldSessionId()) return;
-            if (!d.playerId && d.uid === myUid) return;
-
-            const ts = d.updatedAt as Timestamp | null;
-            const stamp = ts?.toMillis ? ts.toMillis() : 0;
-            const known = lastChange.get(docSnap.id);
-            if (!known) {
-              // First sight: discard only clearly abandoned records (tolerates large skew).
-              if (stamp && now - stamp > PRESENCE_ABANDONED_MS) return;
-              lastChange.set(docSnap.id, { stamp, seenAt: now });
-            } else if (known.stamp !== stamp) {
-              known.stamp = stamp;
-              known.seenAt = now;
-            } else if (now - known.seenAt > PRESENCE_STALE_MS) {
-              return;
-            }
-            liveIds.add(docSnap.id);
-            const updatedMs = now;
-
-            remotes.push({
-              uid: String(d.accountUid || d.uid),
-              playerId: String(d.playerId || docSnap.id),
-              characterId: isValidCharacterId(d.characterId) ? d.characterId : undefined,
-              characterName: String(d.characterName || 'Viajante'),
-              region: (d.region as RegionId) || 'meadow',
-              location: (d.location as LocationId) || 'overworld',
-              x: Number(d.x) || 0,
-              y: Number(d.y) || 0,
-              z: Number(d.z) || 0,
-              facingAngle: Number(d.facingAngle) || 0,
-              animState: (d.animState as ChibiAnimState) || 'idle',
-              armorId: d.armorId || 'none',
-              weaponId: (d.weaponId as HeldItemId) || 'none',
-              hairTone: d.hairTone || 'obsidian',
-              eyeTone: d.eyeTone || 'crimson',
-              active: true,
-              updatedAtMs: updatedMs,
-            });
-          });
-          for (const id of lastChange.keys()) {
-            if (!liveIds.has(id)) lastChange.delete(id);
-          }
-          onPlayers(remotes);
+          latestDocs = snapshot.docs.map((docSnap) => ({
+            id: docSnap.id,
+            data: docSnap.data() as Record<string, unknown>,
+          }));
+          emit();
         },
         (error) => {
           console.error('World presence subscription failed:', error);
           handleFirestoreError(error, OperationType.LIST, 'world_presence');
         },
       );
+      // Snapshots only fire on change; re-check freshness periodically so a
+      // player who vanished without releasing leaves the roster on time.
+      pruneTimer = setInterval(emit, 5_000);
     })
     .catch((error) => {
       console.error('Could not initialize multiplayer presence:', error);
@@ -570,6 +632,7 @@ export function subscribeWorldPresence(
 
   return () => {
     cancelled = true;
+    if (pruneTimer) clearInterval(pruneTimer);
     unsubscribe?.();
   };
 }
@@ -771,6 +834,87 @@ export function subscribeWorldActionEvents(
     },
     (error) => {
       handleFirestoreError(error, OperationType.LIST, path);
+    },
+  );
+}
+
+/**
+ * World chat (`world_chat`): global and per-region plain-text messages.
+ * Sending requires an authenticated user (registered or anonymous guest)
+ * holding the character's presence lease — the Firestore rules verify the
+ * uid, characterId and sessionId against `world_presence/{characterId}`.
+ */
+export async function publishWorldChatMessage(
+  uid: string,
+  input: {
+    characterId: string;
+    characterName: string;
+    scope: WorldChatScope;
+    region: RegionId;
+    text: string;
+  },
+): Promise<void> {
+  const presence = await getWorldPresenceContext();
+  if (presence.uid !== uid) throw new Error('A sessão mudou. Entre novamente no mundo.');
+  if (!isValidCharacterId(input.characterId)) {
+    throw new Error('Personagem sem identidade multiplayer válida. Recarregue a seleção de personagens.');
+  }
+  const validation = validateChatMessage(input.text);
+  if (!validation.ok) throw new Error(validation.error);
+  try {
+    await addDoc(collection(db, 'world_chat'), {
+      uid,
+      characterId: input.characterId,
+      sessionId: getWorldSessionId(),
+      characterName: input.characterName.trim().slice(0, CHAT_MAX_NAME_LENGTH) || 'Viajante',
+      scope: input.scope,
+      region: input.region,
+      text: validation.text,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('Missing or insufficient permissions')) {
+      throw new Error('Chat indisponível: o Firebase recusou a mensagem. As regras do chat podem ainda não estar publicadas.');
+    }
+    throw error;
+  }
+}
+
+export function subscribeWorldChat(
+  onMessages: (messages: WorldChatMessage[]) => void,
+  onError?: (error: Error) => void,
+): Unsubscribe {
+  const chatQuery = query(
+    collection(db, 'world_chat'),
+    orderBy('createdAt', 'desc'),
+    limit(CHAT_HISTORY_LIMIT),
+  );
+  return onSnapshot(
+    chatQuery,
+    (snapshot) => {
+      const items: WorldChatMessage[] = [];
+      snapshot.forEach((docSnap) => {
+        const d = docSnap.data();
+        const ts = d.createdAt as Timestamp | null;
+        items.push({
+          id: docSnap.id,
+          uid: String(d.uid || ''),
+          characterId: String(d.characterId || ''),
+          characterName: String(d.characterName || 'Viajante').slice(0, CHAT_MAX_NAME_LENGTH),
+          scope: d.scope === 'region' ? 'region' : 'global',
+          region: (d.region as RegionId) || 'meadow',
+          text: String(d.text || ''),
+          // Pending server timestamps sort as "now" until they resolve.
+          createdAtMs: ts?.toMillis ? ts.toMillis() : Date.now(),
+        });
+      });
+      items.sort((a, b) => a.createdAtMs - b.createdAtMs);
+      onMessages(items);
+    },
+    (error) => {
+      console.error('World chat subscription failed:', error);
+      onError?.(new Error('Chat indisponível no momento. As regras do chat podem ainda não estar publicadas no Firebase.'));
     },
   );
 }

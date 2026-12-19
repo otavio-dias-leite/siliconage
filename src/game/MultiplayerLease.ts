@@ -104,3 +104,59 @@ export function withTimeout<T>(promise: Promise<T>, ms: number, message: string)
 
 /** How long entering the world may wait for the presence lease claim. */
 export const PRESENCE_CLAIM_TIMEOUT_MS = 10_000;
+
+/** A presence document whose last change is older than this is offline. */
+export const PRESENCE_DISPLAY_STALE_MS = 20_000;
+
+export interface PresenceDocLike {
+  docId: string;
+  uid?: unknown;
+  characterId?: unknown;
+  playerId?: unknown;
+  sessionId?: unknown;
+  active?: unknown;
+}
+
+/**
+ * Whether a `world_presence` document uses the current characterId format.
+ *
+ * Legacy documents (`world_presence/{uid}` and `world_presence/{uid}_slot_N`,
+ * written by pre-P0 clients) have no `characterId` matching the document id
+ * and must never be displayed or counted as online: they are exactly what
+ * produced duplicate roster entries (the same account appearing two or
+ * three times) after the lease identity changed.
+ */
+export function isCurrentFormatPresence(doc: PresenceDocLike): boolean {
+  return (
+    doc.active === true &&
+    isValidCharacterId(doc.characterId) &&
+    doc.characterId === doc.docId &&
+    doc.playerId === doc.docId &&
+    typeof doc.sessionId === 'string' &&
+    doc.sessionId.length >= 8 &&
+    doc.sessionId.length <= 128 &&
+    typeof doc.uid === 'string' &&
+    doc.uid.length >= 1
+  );
+}
+
+/**
+ * Whether a presence document should be shown in the online roster / as a
+ * remote avatar. `changeAgeMs` is how long ago this document last changed
+ * on the local clock (comparing server timestamps with the local clock
+ * breaks under clock skew, so freshness is judged by observed change).
+ *
+ * - Legacy or malformed documents: never displayed, never counted.
+ * - This exact browser session: never displayed as a remote player. Other
+ *   characters of the same account (different characterId/session) are.
+ * - Expired/stale documents (no renewal within the display window): hidden.
+ */
+export function isDisplayablePresence(
+  doc: PresenceDocLike,
+  mySessionId: string,
+  changeAgeMs: number,
+): boolean {
+  if (!isCurrentFormatPresence(doc)) return false;
+  if (doc.sessionId === mySessionId) return false;
+  return changeAgeMs <= PRESENCE_DISPLAY_STALE_MS;
+}
