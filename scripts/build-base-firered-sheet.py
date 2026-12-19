@@ -6,10 +6,11 @@ Folha 8 direções x 8 frames de caminhada numa imagem só
 top-down 3/4 (alta, levemente de frente — nunca full de cima).
 Linhas: S baixo / SE baixo-direita / E direita / NE cima-direita /
 N cima / NW cima-esquerda / W esquerda / SW baixo-esquerda.
-Cada frame é alinhado pelo EIXO DA CABEÇA (centroide do topo do
-sprite) com UMA escala única para a folha inteira — nunca recentrar
-pela caixa do sprite (a caixa muda com a passada e o corpo balança)
-nem esticar frame a frame. Mesma linha dos pés, centro simétrico.
+Tudo centralizado e simétrico (pedido do Otávio): o centro da cabeça
+fica exatamente no centro da célula em todos os frames, todos com a
+MESMA altura exata e os pés na mesma linha — sem deslocamento lateral
+entre frames. A escala de cada frame é uniforme (x=y, sem deformar);
+a variação de altura da arte gerada é de ~2%, absorvida sem esticar.
 8x8, célula 256, WebP transparente em data URI (módulo TS).
 """
 import argparse
@@ -50,30 +51,23 @@ def main() -> None:
             cell = im.crop((col * cw, row * ch, (col + 1) * cw, (row + 1) * ch))
             bbox = cell.getchannel("A").getbbox()
             frame = cell.crop(bbox)
-            alpha = frame.getchannel("A")
-            head_h = max(1, round(frame.height * 0.45))
-            px = alpha.load()
-            sx = sw = 0.0
-            for yy in range(head_h):
-                for xx in range(frame.width):
-                    a = px[xx, yy]
-                    if a > 24:
-                        sx += xx * a
-                        sw += a
-            axis_x = sx / sw if sw else frame.width / 2
+            # Eixo simétrico = centro da cabeça (caixa dos 42% superiores).
+            head_h = max(1, round(frame.height * 0.42))
+            head = frame.crop((0, 0, frame.width, head_h)).getchannel("A").getbbox()
+            axis_x = (head[0] + head[2]) / 2 if head else frame.width / 2
             frames.append((row, col, frame, axis_x))
             heights.append(frame.height)
-    heights.sort()
-    median_h = heights[len(heights) // 2]
-    scale = TARGET_H / median_h  # UMA escala p/ folha toda: sem esticar
     sheet = Image.new("RGBA", (CELL * 8, CELL * 8), (0, 0, 0, 0))
     for row, col, frame, axis_x in frames:
+        # Mesma altura exata em todos os frames, escala uniforme x=y.
+        scale = TARGET_H / frame.height
         nf = frame.resize(
-            (round(frame.width * scale), round(frame.height * scale)),
+            (round(frame.width * scale), TARGET_H),
             Image.LANCZOS,
         )
+        # Cabeça exatamente no centro da célula; pés na mesma linha.
         x = round(col * CELL + CELL / 2 - axis_x * scale)
-        y = row * CELL + BASELINE - nf.height
+        y = row * CELL + BASELINE - TARGET_H
         sheet.alpha_composite(nf, (x, y))
     sheet.save(pathlib.Path.home() / "workspace/base-firered-8x8-processada.png")
 
