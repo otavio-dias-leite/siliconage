@@ -25,6 +25,8 @@ interface CharacterSelectScreenProps {
   slots: Array<CharacterSlotData | null>;
   personas: FirebasePersonaPreset[];
   loading: boolean;
+  loadError?: string | null;
+  onRetryLoadSlots?: () => void;
   accountLabel: string;
   isOnline: boolean;
   onBack: () => void;
@@ -119,6 +121,8 @@ export function CharacterSelectScreen({
   slots,
   personas,
   loading,
+  loadError = null,
+  onRetryLoadSlots,
   accountLabel,
   isOnline,
   onBack,
@@ -201,6 +205,24 @@ export function CharacterSelectScreen({
           Slot {activeIndex + 1} / 4
         </div>
       </div>
+
+      {loadError && !loading && (
+        <div
+          role="alert"
+          className="mx-auto mt-4 flex w-full max-w-4xl flex-col items-center gap-3 rounded bg-red-950/95 px-4 py-3 text-center text-xs font-bold text-red-100 shadow"
+        >
+          <span>{loadError}</span>
+          {onRetryLoadSlots && (
+            <button
+              type="button"
+              onClick={onRetryLoadSlots}
+              className="ink-button cursor-pointer rounded px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-white"
+            >
+              Tentar novamente
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Center Carousel Stage */}
       <div className="my-auto py-4 max-w-4xl w-full mx-auto flex items-center justify-center gap-3 sm:gap-6">

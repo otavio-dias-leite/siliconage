@@ -33,7 +33,8 @@ import {
   subscribeWorldSlimes,
 } from './game/FirebaseMultiplayer';
 import { subscribeWorldConfig } from './game/AdminWorldConfig';
-import { PRESENCE_CLAIM_TIMEOUT_MS, resolveCharacterId, withTimeout } from './game/MultiplayerLease';
+import { PRESENCE_CLAIM_TIMEOUT_MS, resolveCharacterId, shouldPublishPresenceHeartbeat, withTimeout } from './game/MultiplayerLease';
+import { characterSlotsLoadErrorMessage } from './game/CharacterSlots';
 import { subscribeFirebasePersonas, type FirebasePersonaPreset } from './game/FirebasePersonas';
 import { REGIONS } from './game/WorldRegions';
 import type {
@@ -147,6 +148,7 @@ export default function App() {
   const [guestMode, setGuestMode] = useState(false);
   const [slots, setSlots] = useState<Array<CharacterSlotData | null>>([null, null, null, null]);
   const [slotsLoading, setSlotsLoading] = useState(false);
+  const [slotsLoadError, setSlotsLoadError] = useState<string | null>(null);
   const [activeSlot, setActiveSlot] = useState<CharacterSlotData | null>(null);
   const [firebasePersonas, setFirebasePersonas] = useState<FirebasePersonaPreset[]>([]);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -323,6 +325,29 @@ export default function App() {
     };
   }, [persistProgress, handleSlimesChanged, handleWorldImpact, setPhase]);
 
+  /**
+   * Loads the account's characters from the cloud. A failure is shown as a
+   * visible, retryable error and NEVER rendered as four blank slots: in a
+   * fresh browser profile that once hid an account's real characters.
+   */
+  const reloadSlots = useCallback(async (uid: string) => {
+    setSlotsLoading(true);
+    setSlotsLoadError(null);
+    try {
+      const loaded = await withTimeout(
+        loadCharacterSlots(uid),
+        15_000,
+        'A busca dos personagens demorou demais.',
+      );
+      setSlots(loaded);
+    } catch (error) {
+      console.error('Could not load character slots:', error);
+      setSlotsLoadError(characterSlotsLoadErrorMessage(error));
+    } finally {
+      setSlotsLoading(false);
+    }
+  }, []);
+
   // Real Firebase Auth Listener
   useEffect(() => {
     const unsub = subscribeAuthChanges((fbUser) => {
@@ -332,16 +357,7 @@ export default function App() {
 
       if (fbUser) {
         setGuestMode(false);
-        setSlotsLoading(true);
-        loadCharacterSlots(fbUser.uid)
-          .then((loaded) => {
-            setSlots(loaded);
-            setSlotsLoading(false);
-          })
-          .catch(() => {
-            setSlots([null, null, null, null]);
-            setSlotsLoading(false);
-          });
+        void reloadSlots(fbUser.uid);
 
         if (phaseRef.current === 'auth') {
           setPhase('characters');
@@ -349,7 +365,7 @@ export default function App() {
       }
     });
     return () => unsub();
-  }, [setPhase]);
+  }, [setPhase, reloadSlots]);
 
   // Persona templates are read live from the existing Firestore collection and rendered with the game's layered character atlas.
   useEffect(() => {
@@ -397,7 +413,9 @@ export default function App() {
     });
 
     const interval = window.setInterval(() => {
-      if (phaseRef.current !== 'playing' || !engineRef.current) return;
+      // Heartbeat renews the lease ONLY in the world. Renewing from
+      // character selection would keep a stale lease alive forever.
+      if (!shouldPublishPresenceHeartbeat(phaseRef.current) || !engineRef.current) return;
       const slot = activeSlotRef.current;
       if (!slot) return;
       const snap = engineRef.current.getCurrentCharacterSnapshot();
@@ -677,6 +695,8 @@ export default function App() {
           slots={slots}
           personas={firebasePersonas}
           loading={slotsLoading}
+          loadError={slotsLoadError}
+          onRetryLoadSlots={() => { if (user) void reloadSlots(user.uid); }}
           accountLabel={accountLabel || 'Visitante'}
           isOnline={Boolean(user && !guestMode)}
           onBack={() => setPhase('title')}

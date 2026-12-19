@@ -42,6 +42,8 @@ export interface PresenceLease {
   sessionId: string;
   /** Server timestamp (ms) of the last renewal. */
   updatedAtMs: number;
+  /** False after the owning session released the lease on pagehide/leave. */
+  active?: boolean;
 }
 
 /**
@@ -61,10 +63,75 @@ export function canWritePresenceLease(
 ): boolean {
   if (!existing) return true;
   if (existing.characterId !== incoming.characterId) return false;
+  // A released lease (pagehide/leave set active=false) is free immediately,
+  // for any new session of the owning account — reload must not wait.
+  if (existing.active === false) return existing.uid === incoming.uid;
   if (existing.uid === incoming.uid && existing.sessionId === incoming.sessionId) {
     return true;
   }
   return existing.updatedAtMs < nowMs - PRESENCE_LEASE_EXPIRY_MS;
+}
+
+/**
+ * Client-side fast conflict check before attempting the lease write.
+ *
+ * Only a lease whose server timestamp is in the recent past of the LOCAL
+ * clock blocks locally. A timestamp ahead of the local clock means clock
+ * skew (server time vs browser time): blocking on it would lock the
+ * character for the whole skew duration, so the write is attempted and
+ * the Firestore rules — which compare against server time — decide.
+ * An actively renewed second session is still refused by the rules.
+ */
+export function isPresenceHeldByOtherSession(
+  existing: { active?: unknown; sessionId?: unknown; updatedAtMs: number } | null,
+  sessionId: string,
+  nowMs: number,
+): boolean {
+  if (!existing || existing.active !== true) return false;
+  if (typeof existing.sessionId !== 'string' || existing.sessionId === sessionId) return false;
+  const ageMs = nowMs - existing.updatedAtMs;
+  return ageMs >= 0 && ageMs < PRESENCE_LEASE_EXPIRY_MS;
+}
+
+/** Whether an error is a Firestore permission denial. */
+export function isPermissionDeniedError(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  if (code === 'permission-denied' || code === 'firestore/permission-denied') return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return message.includes('Missing or insufficient permissions')
+    || message.includes('PERMISSION_DENIED');
+}
+
+/**
+ * Claims a presence lease, recovering from an unreadable released lease.
+ *
+ * Regression (2026-12-18): on reload, pagehide released the lease
+ * (active=false), but the rules only allowed reading ACTIVE presence, so
+ * the claim transaction's read was permission-denied forever and the
+ * character stayed "in use in another session" for 35+ minutes. The
+ * update rule already allows takeover of a released/expired lease, so a
+ * blind write (no read) succeeds in exactly those cases — and is still
+ * refused by the rules while another session actively holds the lease.
+ */
+export async function claimPresenceLease(
+  claimWithRead: () => Promise<void>,
+  claimBlind: () => Promise<void>,
+): Promise<void> {
+  try {
+    await claimWithRead();
+  } catch (error) {
+    if (!isPermissionDeniedError(error)) throw error;
+    await claimBlind();
+  }
+}
+
+/**
+ * The presence heartbeat may only renew the lease while actually in the
+ * world. Renewing from character selection (or any other phase) would
+ * keep a stale lease alive forever and lock the character out.
+ */
+export function shouldPublishPresenceHeartbeat(phase: string): boolean {
+  return phase === 'playing';
 }
 
 /**

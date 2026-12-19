@@ -20,7 +20,7 @@ import {
   doc,
   getDoc,
   getDocFromServer,
-  getDocs,
+  getDocsFromServer,
   getFirestore,
   limit,
   onSnapshot,
@@ -37,11 +37,21 @@ import {
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
   canDeletePresenceLease,
+  claimPresenceLease,
   isDisplayablePresence,
+  isPermissionDeniedError,
+  isPresenceHeldByOtherSession,
   isValidCharacterId,
   resolveCharacterId,
   shouldApplySave,
 } from './MultiplayerLease';
+import {
+  assembleCharacterSlots,
+  characterSlotIndex,
+  countCharacterSlots,
+  needsCharacterIdBackfill,
+  type CharacterSlotDocLike,
+} from './CharacterSlots';
 import {
   CHAT_HISTORY_LIMIT,
   CHAT_MAX_NAME_LENGTH,
@@ -212,51 +222,80 @@ export async function ensureUserProfile(user: User, overrideName?: string): Prom
 
 /**
  * Loads all 4 character slots for an account (empty slots return `null`).
+ *
+ * Always reads from the SERVER, never the local cache: in a fresh browser
+ * profile a cache-first query resolved with four blank slots and no error,
+ * hiding the account's real characters. If the list query returns nothing
+ * (legacy documents without `ownerId` are invisible to it) or is denied,
+ * the deterministic documents `slot_0`..`slot_3` are read directly.
+ * Failures throw so the UI can show a visible, retryable error instead of
+ * silently rendering an account with no characters.
  */
 export async function loadCharacterSlots(uid: string): Promise<Array<CharacterSlotData | null>> {
-  const slots: Array<CharacterSlotData | null> = [null, null, null, null];
   const path = `users/${uid}/characters`;
+  const docs: CharacterSlotDocLike[] = [];
+  let listError: unknown = null;
   try {
     const q = query(
       collection(db, 'users', uid, 'characters'),
       where('ownerId', '==', uid),
       limit(4),
     );
-    const snap = await getDocs(q);
+    const snap = await getDocsFromServer(q);
     snap.forEach((docSnap) => {
-      const d = docSnap.data();
-      const idx = Number(d.slotIndex);
-      if (idx >= 0 && idx < 4) {
-        const characterId = resolveCharacterId(d.characterId);
-        if (!isValidCharacterId(d.characterId)) {
-          // Legacy save: persist the minted permanent id so the character's
-          // multiplayer lease identity is stable across sessions/devices.
-          void updateDoc(docSnap.ref, { characterId, updatedAt: serverTimestamp() })
-            .catch((error) => console.warn('Could not backfill characterId:', error));
-        }
-        slots[idx] = {
-          slotIndex: idx,
-          ownerId: String(d.ownerId),
-          characterId,
-          name: String(d.name),
-          hairTone: d.hairTone,
-          eyeTone: d.eyeTone,
-          region: d.region,
-          armorId: d.armorId,
-          weaponId: d.weaponId,
-          level: Number(d.level) || 1,
-          xp: Number(d.xp) || 0,
-          slimesDefeated: Number(d.slimesDefeated) || 0,
-          posX: Number(d.posX) || 0,
-          posY: Number(d.posY) || 0,
-          posZ: Number(d.posZ) || 0,
-        };
-      }
+      docs.push({ id: docSnap.id, data: docSnap.data() as Record<string, unknown> });
     });
-    return slots;
   } catch (error) {
-    handleFirestoreError(error, OperationType.LIST, path);
+    listError = error;
   }
+
+  if (countCharacterSlots(assembleCharacterSlots(uid, docs)) === 0) {
+    // Direct reads by deterministic id: covers legacy documents the
+    // ownerId query cannot see, and a denied/failed list query.
+    const direct = await Promise.allSettled(
+      [0, 1, 2, 3].map(async (idx) => {
+        const snap = await getDocFromServer(doc(db, 'users', uid, 'characters', `slot_${idx}`));
+        return snap.exists()
+          ? { id: snap.id, data: snap.data() as Record<string, unknown> }
+          : null;
+      }),
+    );
+    const directDocs = direct
+      .filter((r): r is PromiseFulfilledResult<CharacterSlotDocLike | null> => r.status === 'fulfilled')
+      .map((r) => r.value)
+      .filter((d): d is CharacterSlotDocLike => d !== null);
+    if (directDocs.length > 0) {
+      docs.length = 0;
+      docs.push(...directDocs);
+    } else if (listError) {
+      // Neither path could read the account: surface the failure instead
+      // of pretending the account has no characters.
+      handleFirestoreError(listError, OperationType.LIST, path);
+    } else {
+      const firstFailure = direct.find((r) => r.status === 'rejected');
+      if (firstFailure && direct.every((r) => r.status === 'rejected')) {
+        handleFirestoreError(
+          (firstFailure as PromiseRejectedResult).reason,
+          OperationType.LIST,
+          path,
+        );
+      }
+    }
+  }
+
+  const slots = assembleCharacterSlots(uid, docs);
+  for (const docLike of docs) {
+    const slot = slots[characterSlotIndex(docLike) ?? -1];
+    if (slot && needsCharacterIdBackfill(docLike)) {
+      // Legacy save: persist the minted permanent id so the character's
+      // multiplayer lease identity is stable across sessions/devices.
+      void updateDoc(doc(db, 'users', uid, 'characters', docLike.id), {
+        characterId: slot.characterId,
+        updatedAt: serverTimestamp(),
+      }).catch((error) => console.warn('Could not backfill characterId:', error));
+    }
+  }
+  return slots;
 }
 
 /**
@@ -443,34 +482,43 @@ export async function publishWorldPresence(
   };
 
   try {
-    await runTransaction(presence.firestore, async (transaction) => {
-      // Firestore Security Rules enforce the lease using server time; this
-      // read only turns the common conflict into a clear message instead of
-      // a generic permission error. The rules remain the real enforcement:
-      // same account + same character in another session is refused, while
-      // a different character of the same account has its own document.
-      const current = await transaction.get(ref);
-      if (current.exists()) {
-        const d = current.data();
-        const ts = d.updatedAt as Timestamp | null;
-        const updatedAtMs = ts?.toMillis ? ts.toMillis() : 0;
-        const heldByOtherSession =
-          d.active === true &&
-          typeof d.sessionId === 'string' &&
-          d.sessionId !== sessionId &&
-          // Fresh lease, or a timestamp ahead of this clock (skew): treat as
-          // held. An expired lease falls through and the rules allow takeover.
-          Date.now() - updatedAtMs < 5_000;
-        if (heldByOtherSession) {
-          throw new Error('Este personagem já está em uso em outra sessão. Feche a outra aba/sessão ou aguarde alguns segundos e tente novamente. Personagens diferentes da mesma conta podem jogar ao mesmo tempo.');
+    await claimPresenceLease(
+      () => runTransaction(presence.firestore, async (transaction) => {
+        // Firestore Security Rules enforce the lease using server time; this
+        // read only turns the common conflict into a clear message instead of
+        // a generic permission error. The rules remain the real enforcement:
+        // same account + same character in another session is refused, while
+        // a different character of the same account has its own document.
+        const current = await transaction.get(ref);
+        if (current.exists()) {
+          const d = current.data();
+          const ts = d.updatedAt as Timestamp | null;
+          const updatedAtMs = ts?.toMillis ? ts.toMillis() : 0;
+          // Released (active=false) and expired leases never block. A server
+          // timestamp ahead of the local clock is skew, not proof of a live
+          // session: attempt the write and let the rules decide by server
+          // time, instead of locking the character for the skew duration.
+          if (isPresenceHeldByOtherSession(
+            { active: d.active, sessionId: d.sessionId, updatedAtMs },
+            sessionId,
+            Date.now(),
+          )) {
+            throw new Error('Este personagem já está em uso em outra sessão. Feche a outra aba/sessão ou aguarde alguns segundos e tente novamente. Personagens diferentes da mesma conta podem jogar ao mesmo tempo.');
+          }
         }
-      }
-      transaction.set(ref, values);
-    });
+        transaction.set(ref, values);
+      }),
+      // A released lease (active=false after pagehide/reload) used to be
+      // unreadable under the rules, so the transaction above was denied
+      // forever. The update rule already allows takeover of a released or
+      // expired lease, so retry as a blind write: it succeeds exactly then,
+      // and is still refused while another session actively holds it.
+      () => setDoc(ref, { ...values, updatedAt: serverTimestamp() }),
+    );
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (message.includes('já está em uso em outra sessão')) throw error;
-    if (message.includes('Missing or insufficient permissions')) {
+    if (isPermissionDeniedError(error)) {
       throw new Error('Este personagem já está em uso em outra sessão. Feche a outra aba/sessão ou aguarde alguns segundos e tente novamente. Personagens diferentes da mesma conta podem jogar ao mesmo tempo.');
     }
     throw error;

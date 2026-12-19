@@ -5,12 +5,16 @@ import {
   PRESENCE_LEASE_EXPIRY_MS,
   canDeletePresenceLease,
   canWritePresenceLease,
+  claimPresenceLease,
   createCharacterId,
   isCurrentFormatPresence,
   isDisplayablePresence,
+  isPermissionDeniedError,
+  isPresenceHeldByOtherSession,
   isValidCharacterId,
   resolveCharacterId,
   shouldApplySave,
+  shouldPublishPresenceHeartbeat,
   withTimeout,
   type PresenceDocLike,
   type PresenceLease,
@@ -188,5 +192,121 @@ test('(c) expired/stale presence is hidden and does not block entry', () => {
   assert.equal(
     canWritePresenceLease(stale, { uid: 'account-a', characterId: 'character-1', sessionId: 'session-tab-2' }, NOW),
     true,
+  );
+});
+
+// --- Regression: stale lock after reload (2026-12-18, Otv blocked 35+ min) ---
+// On reload, pagehide released the lease (active=false), but the rules only
+// allowed reading ACTIVE presence, so the claim transaction's read was
+// permission-denied forever and every re-entry said "already in use".
+
+test('regression: reload/re-entry after pagehide release (active=false) is allowed immediately', () => {
+  const released = lease({ sessionId: 'session-before-reload', active: false, updatedAtMs: NOW });
+  // New tab/session of the same account, same character, no waiting at all.
+  assert.equal(
+    canWritePresenceLease(released, { uid: 'account-a', characterId: 'character-1', sessionId: 'session-after-reload' }, NOW),
+    true,
+  );
+  assert.equal(
+    isPresenceHeldByOtherSession(
+      { active: false, sessionId: 'session-before-reload', updatedAtMs: NOW },
+      'session-after-reload',
+      NOW,
+    ),
+    false,
+  );
+  // A different account still cannot claim someone else's released lease.
+  assert.equal(
+    canWritePresenceLease(released, { uid: 'account-b', characterId: 'character-1', sessionId: 'session-x' }, NOW),
+    false,
+  );
+});
+
+test('regression: stale presence does not block entry after the 5s expiry', () => {
+  const stale = { active: true, sessionId: 'session-vanished', updatedAtMs: NOW - 35 * 60_000 };
+  assert.equal(isPresenceHeldByOtherSession(stale, 'session-new', NOW), false);
+  assert.equal(
+    canWritePresenceLease(
+      lease({ sessionId: 'session-vanished', active: true, updatedAtMs: NOW - 35 * 60_000 }),
+      { uid: 'account-a', characterId: 'character-1', sessionId: 'session-new' },
+      NOW,
+    ),
+    true,
+  );
+});
+
+test('regression: unreadable released lease recovers via blind claim write', async () => {
+  // Simulates the exact production failure: transaction read denied because
+  // the released (active=false) document was not readable under the rules.
+  let blindWrites = 0;
+  await claimPresenceLease(
+    async () => { throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' }); },
+    async () => { blindWrites += 1; },
+  );
+  assert.equal(blindWrites, 1);
+  assert.equal(isPermissionDeniedError(Object.assign(new Error('x'), { code: 'permission-denied' })), true);
+  assert.equal(isPermissionDeniedError(new Error('network unavailable')), false);
+});
+
+test('regression: second ACTIVE session of same character stays blocked (blind write also refused)', async () => {
+  const held = { active: true, sessionId: 'session-tab-1', updatedAtMs: NOW - 1_000 };
+  assert.equal(isPresenceHeldByOtherSession(held, 'session-tab-2', NOW), true);
+  assert.equal(
+    canWritePresenceLease(
+      lease({ sessionId: 'session-tab-1', active: true, updatedAtMs: NOW - 1_000 }),
+      { uid: 'account-a', characterId: 'character-1', sessionId: 'session-tab-2' },
+      NOW,
+    ),
+    false,
+  );
+  // If the read is denied and the rules also refuse the blind takeover
+  // (lease actively held), the claim fails instead of stealing the character.
+  await assert.rejects(
+    claimPresenceLease(
+      async () => { throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' }); },
+      async () => { throw Object.assign(new Error('Missing or insufficient permissions.'), { code: 'permission-denied' }); },
+    ),
+    /insufficient permissions/,
+  );
+  // Non-permission failures are never masked by a blind retry.
+  let blindWrites = 0;
+  await assert.rejects(
+    claimPresenceLease(
+      async () => { throw new Error('Este personagem já está em uso em outra sessão.'); },
+      async () => { blindWrites += 1; },
+    ),
+    /já está em uso/,
+  );
+  assert.equal(blindWrites, 0);
+});
+
+test('regression: server timestamp ahead of local clock (skew) does not lock the character', () => {
+  // updatedAt 35 minutes in the local clock's future must not block locally
+  // for 35 minutes; the rules decide by server time on the write attempt.
+  const skewed = { active: true, sessionId: 'session-old', updatedAtMs: NOW + 35 * 60_000 };
+  assert.equal(isPresenceHeldByOtherSession(skewed, 'session-new', NOW), false);
+});
+
+test('regression: heartbeat does not renew presence outside the world', () => {
+  assert.equal(shouldPublishPresenceHeartbeat('playing'), true);
+  for (const phase of ['title', 'auth', 'characters', 'worldmap']) {
+    assert.equal(shouldPublishPresenceHeartbeat(phase), false, phase);
+  }
+});
+
+test('regression: different personas of the same account remain allowed simultaneously', () => {
+  // Persona 1 actively held by tab 1; persona 2 (own document) free in tab 2,
+  // even if persona 1 was just released/expired — documents never interfere.
+  assert.equal(
+    canWritePresenceLease(null, { uid: 'account-a', characterId: 'character-2', sessionId: 'session-tab-2' }, NOW),
+    true,
+  );
+  assert.equal(
+    isPresenceHeldByOtherSession(
+      { active: true, sessionId: 'session-tab-1', updatedAtMs: NOW },
+      'session-tab-2',
+      NOW,
+    ),
+    true, // same document would block; character-2 has a different document
   );
 });

@@ -319,14 +319,17 @@ service cloud.firestore {
       allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
 
       match /characters/{slotId} {
+        // Read access follows the path owner (users/{uid}/...), not a
+        // possibly-missing legacy `ownerId` field, and reading a
+        // not-yet-existing slot must return "does not exist" instead of a
+        // permission error — otherwise a fresh browser profile cannot
+        // distinguish empty slots from a failed load.
         allow get: if isValidId(userId)
           && isValidId(slotId)
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
+          && isOwner(userId);
 
         allow list: if isValidId(userId)
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
+          && isOwner(userId);
 
         allow create: if isSignedIn()
           && isValidId(userId)
@@ -470,8 +473,16 @@ service cloud.firestore {
     }
 
     match /world_presence/{characterId} {
-      // `resource == null` lets the lease transaction read a not-yet-existing document.
-      allow get: if isSignedIn() && (resource == null || resource.data.active == true);
+      // `resource == null` lets the lease transaction read a not-yet-existing
+      // document. The owner may also read their own RELEASED lease
+      // (active == false after pagehide/reload): without this, the claim
+      // transaction's read was denied forever and re-entry after reload was
+      // permanently blocked as "already in use in another session".
+      allow get: if isSignedIn() && (
+        resource == null
+        || resource.data.active == true
+        || resource.data.uid == request.auth.uid
+      );
       allow list: if isSignedIn() && resource.data.active == true;
 
       // Only `world_presence/{characterId}` may be claimed. Legacy
