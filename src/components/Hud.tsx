@@ -18,6 +18,7 @@ import {
   VolumeX,
   Waves,
 } from 'lucide-react';
+import { DynamicJoystick } from './DynamicJoystick';
 import { HELD_ITEMS } from '../game/ItemCatalog';
 import {
   compositeLayeredChibi,
@@ -101,8 +102,6 @@ export function Hud({
   onTouchDash,
   onTouchAttack,
 }: HudProps) {
-  const joyRef = useRef<HTMLDivElement | null>(null);
-  const joyOrigin = useRef<{ x: number; y: number } | null>(null);
   const [rosterOpen, setRosterOpen] = useState(false);
 
   const hpPct = Math.min(100, Math.round((hud.hp / Math.max(1, hud.maxHp)) * 100));
@@ -472,64 +471,19 @@ export function Hud({
           </div>
         </div>
 
-        {/* Mobile Touch Controls */}
-        <div className="sm:hidden fixed inset-x-3 bottom-20 flex items-end justify-between pointer-events-none">
-          <div
-            ref={joyRef}
-            className="pointer-events-auto w-24 h-24 rounded-full bg-stone-950/60 border-2 border-stone-500/70 flex items-center justify-center touch-none"
-            onPointerDown={(e) => {
-              e.currentTarget.setPointerCapture(e.pointerId);
-              const rect = e.currentTarget.getBoundingClientRect();
-              joyOrigin.current = {
-                x: rect.left + rect.width / 2,
-                y: rect.top + rect.height / 2,
-              };
-            }}
-            onPointerMove={(e) => {
-              if (!joyOrigin.current) return;
-              const dx = (e.clientX - joyOrigin.current.x) / 38;
-              const dy = -(e.clientY - joyOrigin.current.y) / 38;
-              const len = Math.hypot(dx, dy);
-              const cl = Math.min(1, len);
-              const nx = len > 0.05 ? (dx / len) * cl : 0;
-              const nz = len > 0.05 ? (dy / len) * cl : 0;
-              onTouchMove(nx, nz, cl > 0.82);
-            }}
-            onPointerUp={() => {
-              joyOrigin.current = null;
-              onTouchMove(0, 0, false);
-            }}
-            onPointerCancel={() => {
-              joyOrigin.current = null;
-              onTouchMove(0, 0, false);
-            }}
-          >
-            <div className="w-9 h-9 rounded-full bg-white/80 border-2 border-stone-900" />
-          </div>
-
-          <div className="pointer-events-auto flex items-center gap-2">
-            <button
-              type="button"
-              onPointerDown={() => onTouchDash()}
-              className="ink-button px-3 py-3 rounded-full text-xs font-extrabold text-amber-200"
-            >
-              DASH
-            </button>
-            <button
-              type="button"
-              onPointerDown={() => onTouchJump(true)}
-              onPointerUp={() => onTouchJump(false)}
-              className="ink-button px-3 py-3 rounded-full text-xs font-extrabold text-white"
-            >
-              PULO
-            </button>
-            <button
-              type="button"
-              onPointerDown={() => onTouchAttack()}
-              className="ink-cta px-3.5 py-3.5 rounded-full text-xs font-extrabold text-white"
-            >
-              ATACAR
-            </button>
+        {/* Alpha 1.0: joystick dinâmico + botões em % da tela (mobile/tablet) */}
+        <div className="touch-controls fixed inset-x-[3vmin] bottom-[5vmin] items-end justify-between pointer-events-none z-20">
+          <DynamicJoystick onMove={onTouchMove} />
+          <div className="pointer-events-auto flex items-center gap-[2vmin] ml-auto">
+            <button type="button" onPointerDown={() => onTouchDash()}
+              className="ink-button rounded-full font-extrabold text-red-200"
+              style={{ width: '13vmin', height: '13vmin', fontSize: '2.4vmin' }}>DASH</button>
+            <button type="button" onPointerDown={() => onTouchJump(true)} onPointerUp={() => onTouchJump(false)}
+              className="ink-button rounded-full font-extrabold text-white"
+              style={{ width: '13vmin', height: '13vmin', fontSize: '2.4vmin' }}>PULO</button>
+            <button type="button" onPointerDown={() => onTouchAttack()}
+              className="ink-cta rounded-full font-extrabold text-white"
+              style={{ width: '16vmin', height: '16vmin', fontSize: '2.6vmin' }}>ATACAR</button>
           </div>
         </div>
       </div>

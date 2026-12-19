@@ -5,6 +5,9 @@ import { AuthModal } from './components/AuthModal';
 import { CharacterSelectScreen } from './components/CharacterSelectScreen';
 import { FirstPersonWeaponOverlay } from './components/FirstPersonWeaponOverlay';
 import { Hud } from './components/Hud';
+import { LandscapeGate } from './components/LandscapeGate';
+import { FederationBadge } from './components/FederationBadge';
+import type { AlphaCreationChoices } from './components/SchoolPicker';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { OptionsModal } from './components/OptionsModal';
 import { TitleScreen } from './components/TitleScreen';
@@ -504,7 +507,14 @@ export default function App() {
     eyeTone: EyeTone,
     armorId: ArmorId = 'none',
     weaponId: HeldItemId = 'gothic_sword',
+    alpha?: AlphaCreationChoices,
   ) => {
+    // Alpha 1.0: nasce infantil na escola; especialização define itens iniciais
+    // (mapeados para os ids atuais até o inventário Alpha entrar no save).
+    if (alpha) {
+      weaponId = alpha.school === 'magos' ? 'silicon_staff' : alpha.school === 'ladinos' ? 'silicon_blade' : 'gothic_sword';
+      armorId = alpha.school === 'guerreiros' ? 'gothic_plate' : 'none';
+    }
     const newSlot: CharacterSlotData = {
       slotIndex,
       ownerId: user ? user.uid : 'guest',
@@ -527,6 +537,12 @@ export default function App() {
     nextSlots[slotIndex] = newSlot;
     setSlots(nextSlots);
     setActiveSlot(newSlot);
+    if (alpha) {
+      try {
+        localStorage.setItem(`siliconage.alpha1.profile.${newSlot.characterId}`,
+          JSON.stringify({ ...alpha, ageStage: 'infantil', bornAtSchool: true }));
+      } catch { /* sem storage */ }
+    }
 
     if (user && !guestMode) {
       await saveCharacterSlot(user.uid, newSlot, true);
@@ -672,6 +688,7 @@ export default function App() {
         </div>
       )}
 
+      <LandscapeGate />
       {phase === 'title' && (
         <TitleScreen
           onPlay={handlePlayFromTitle}
@@ -746,6 +763,8 @@ export default function App() {
             onTouchDash={() => engineRef.current?.triggerTouchDash()}
             onTouchAttack={() => engineRef.current?.triggerTouchAttack()}
           />
+          <FederationBadge region={hud.region} characterId={activeSlot?.characterId ?? null}
+            characterName={hud.characterName} x={hud.playerX} z={hud.playerZ} />
           <WorldChat
             uid={user && !guestMode ? user.uid : null}
             characterId={activeSlot?.characterId ?? null}

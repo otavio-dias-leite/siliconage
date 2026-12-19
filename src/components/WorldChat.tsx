@@ -103,7 +103,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
         onClick={() => setOpen(true)}
         aria-label="Abrir chat do mundo"
         data-testid="world-chat-open"
-        className="ink-button fixed left-3 bottom-36 sm:bottom-32 z-30 cursor-pointer flex items-center gap-1.5 px-2.5 py-2 rounded text-[11px] font-bold text-stone-100"
+        className="ink-button fixed left-[2vmin] bottom-[26vmin] z-30 cursor-pointer flex items-center gap-1.5 px-2.5 py-2 rounded text-[11px] font-bold text-stone-100"
       >
         <MessageSquare className="w-3.5 h-3.5" />
         Chat
@@ -114,7 +114,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
   return (
     <div
       data-testid="world-chat"
-      className="ink-panel fixed left-3 bottom-36 sm:bottom-32 z-30 w-[min(88vw,340px)] rounded-xl p-2.5 text-stone-100"
+      className="ink-panel fixed left-[2vmin] bottom-[26vmin] z-30 w-[min(42vw,360px)] rounded-xl p-2.5 text-stone-100"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-white">

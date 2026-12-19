@@ -6,7 +6,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
-    base: process.env.GITHUB_ACTIONS === 'true' ? '/siliconage/' : '/',
+    base: process.env.VITE_BASE || (process.env.GITHUB_ACTIONS === 'true' ? '/siliconage/' : '/'),
     plugins: [
       react(),
       tailwindcss(),

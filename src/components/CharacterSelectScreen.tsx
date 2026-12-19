@@ -13,6 +13,7 @@ import {
   loadSharedLayeredAtlas,
 } from '../game/LayeredChibiActor';
 import { REGIONS } from '../game/WorldRegions';
+import { SchoolPicker, type AlphaCreationChoices } from './SchoolPicker';
 import type { FirebasePersonaPreset } from '../game/FirebasePersonas';
 import type {
   CharacterAppearance,
@@ -33,12 +34,13 @@ interface CharacterSelectScreenProps {
   enteringWorld?: boolean;
   onContinueCharacter: (slot: CharacterSlotData) => void;
   onCreateCharacter: (
-    slotIndex: number,
+    slotIndey: number,
     name: string,
     hairTone: HairTone,
     eyeTone: EyeTone,
     armorId?: CharacterAppearance['armorId'],
     weaponId?: CharacterAppearance['weaponId'],
+    alpha?: AlphaCreationChoices,
   ) => Promise<void>;
   onOpenWorldMapForSlot: (slot: CharacterSlotData) => void;
   onDeleteSlot: (slotIndex: number) => Promise<void>;
@@ -139,6 +141,9 @@ export function CharacterSelectScreen({
   const [eyeTone, setEyeTone] = useState<EyeTone>('crimson');
   const [armorId, setArmorId] = useState<CharacterAppearance['armorId']>('none');
   const [weaponId, setWeaponId] = useState<CharacterAppearance['weaponId']>('gothic_sword');
+  const [alpha, setAlpha] = useState<AlphaCreationChoices>({
+    skinTone: '#f1c27d', school: 'guerreiros', facultyId: 'lamina', specializationId: 'cavaleiro',
+  });
   const [selectedPersonaId, setSelectedPersonaId] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -166,7 +171,7 @@ export function CharacterSelectScreen({
     setSaving(true);
     setError(null);
     try {
-      await onCreateCharacter(activeIndex, clean, hairTone, eyeTone, armorId, weaponId);
+      await onCreateCharacter(activeIndex, clean, hairTone, eyeTone, armorId, weaponId, alpha);
       setCreating(false);
       setCharName('');
     } catch (err) {
@@ -358,6 +363,7 @@ export function CharacterSelectScreen({
                   </section>
                 )}
 
+                <SchoolPicker value={alpha} onChange={setAlpha} />
                 <div>
                   <label htmlFor="char-name-input" className="block text-xs font-bold text-stone-300 mb-1">
                     Nome do Personagem

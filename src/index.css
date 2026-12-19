@@ -82,3 +82,13 @@
   -webkit-text-stroke: 3px #141118;
   text-shadow: 0 2px 0 rgba(20, 17, 24, 0.6);
 }
+
+/* Alpha 1.0 Fase 3: UI escala por % da tela, preto/vermelho, toque */
+:root { --alpha-ui: 1vmin; }
+.touch-controls { display: none; }
+@media (pointer: coarse) {
+  .touch-controls { display: flex; }
+}
+@media (orientation: landscape) and (pointer: coarse) {
+  .ink-button, .ink-cta { border-radius: 1.6vmin; }
+}

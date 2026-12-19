@@ -25,7 +25,7 @@ export function TitleScreen({
       {/* Top Bar: Subtle account indicator if signed in */}
       <div className="flex items-start justify-between">
         <div className="ink-panel px-3 py-1.5 rounded text-xs tracking-wider uppercase text-amber-200 font-bold">
-          SILICON AGE · 2.5D ONLINE
+          SILICON AGE · ALPHA 1.0 · SURVIVAL RPG ONLINE
         </div>
         {accountLabel && (
           <div className="ink-panel px-3 py-1.5 rounded text-xs text-stone-200">
@@ -67,6 +67,18 @@ export function TitleScreen({
             Opções
           </button>
 
+          <div className="grid grid-cols-3 gap-2" aria-label="Downloads Alpha 1.0">
+            {[
+              ['APK Android', 'https://github.com/otavio-dias-leite/siliconage/releases/latest/download/silicon-age-alpha.apk'],
+              ['.EXE Windows', 'https://github.com/otavio-dias-leite/siliconage/releases/latest/download/silicon-age-alpha.exe'],
+              ['.DEB Linux', 'https://github.com/otavio-dias-leite/siliconage/releases/latest/download/silicon-age-alpha.deb'],
+            ].map(([label, href]) => (
+              <a key={label} href={href}
+                className="ink-button flex items-center justify-center px-2 py-2.5 rounded text-[11px] font-extrabold tracking-wide uppercase text-red-200 text-center">
+                Baixar {label}
+              </a>
+            ))}
+          </div>
           <button
             type="button"
             onClick={onExit}

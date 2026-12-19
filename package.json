@@ -1,7 +1,7 @@
 {
-  "name": "react-example",
+  "name": "silicon-age",
   "private": true,
-  "version": "0.0.0",
+  "version": "1.0.0-alpha.1",
   "type": "module",
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/game/*.test.ts"
+    "test": "tsx --test src/game/*.test.ts src/game/alpha/*.test.ts src/game/federation/*.test.ts"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",
@@ -37,5 +37,22 @@
     "tsx": "^4.21.0",
     "typescript": "^7.0.2",
     "@types/express": "^4.17.21"
+  },
+  "main": "desktop/main.cjs",
+  "build": {
+    "appId": "br.otavio.siliconage",
+    "productName": "Silicon Age",
+    "files": [
+      "dist/**",
+      "desktop/**",
+      "package.json"
+    ],
+    "win": {
+      "target": "portable"
+    },
+    "linux": {
+      "target": "deb",
+      "category": "Game"
+    }
   }
 }

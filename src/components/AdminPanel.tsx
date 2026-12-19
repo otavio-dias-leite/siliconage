@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { loadAdminWorldConfig, saveAdminWorldConfig, type AdminWorldConfig } from '../game/AdminWorldConfig';
 import type { WorldSpriteAsset } from '../game/WorldContentSystem';
+import { CreativeAdminPanel } from './CreativeAdminPanel';
 
 const empty: AdminWorldConfig = { worldName: 'Silicon Age', monsters: [], dialogues: {}, terrain: [], assets: [] };
 type Area = 'sprites' | 'dialogues' | 'terrain';
@@ -172,6 +173,7 @@ export function AdminPanel({ onClose }: { onClose: () => void }) {
         </section> : <div className="flex min-h-64 items-center justify-center rounded-xl border border-dashed border-white/10 text-sm text-stone-500">Selecione ou crie uma entidade para editar.</div>}
       </div> : <div className="mt-5"><div className="mb-2 flex items-center justify-between"><label className="text-sm font-bold">Dados JSON</label><button onClick={() => { try { const value = JSON.parse(raw); if (area === 'dialogues') setRaw(JSON.stringify({ ...value, npc_guard: 'Novo diálogo...' }, null, 2)); else setRaw(JSON.stringify([...value, { id: crypto.randomUUID(), region: 'meadow', x: 0, z: 0, radius: 4, type: 'corruption', height: 1 }], null, 2)); } catch { setMessage('JSON inválido.'); } }} className="ink-button rounded px-3 py-1.5 text-xs">+ Adicionar</button></div><textarea value={raw} onChange={event => setRaw(event.target.value)} spellCheck={false} aria-label={`Dados de ${area}`} className="min-h-[420px] w-full rounded-lg border border-red-900/60 bg-[#08080b] p-4 font-mono text-xs text-emerald-200 outline-none focus:border-red-500" /></div>}
 
+      <CreativeAdminPanel />
       <footer className="mt-5 flex flex-wrap items-center gap-3 border-t border-white/10 pt-4"><button disabled={busy || saving} onClick={save} className="ink-cta rounded-lg px-5 py-2.5 text-sm font-bold disabled:opacity-50">{saving ? 'Publicando…' : 'Salvar e publicar no mundo'}</button><span role="status" className="text-xs text-stone-400">{busy ? 'Carregando…' : message}</span></footer>
     </div>
   </div>;
