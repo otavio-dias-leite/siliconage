@@ -84,10 +84,13 @@ service cloud.firestore {
           'posX', 'posY', 'posZ', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'ownerId', 'slotIndex', 'name', 'hairTone', 'eyeTone',
+          'ownerId', 'slotIndex', 'characterId', 'name', 'hairTone', 'eyeTone',
           'region', 'armorId', 'weaponId', 'level', 'xp', 'slimesDefeated',
           'posX', 'posY', 'posZ', 'createdAt', 'updatedAt'
         ])
+        && (!data.keys().hasAny(['characterId'])
+          || (data.characterId is string
+            && data.characterId.matches('^[a-zA-Z0-9_\\-]{8,128}$')))
         && data.ownerId is string
         && data.ownerId.size() >= 1
         && data.ownerId.size() <= 128
@@ -114,14 +117,18 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    function isValidWorldPresence(data, playerId) {
+    // Presence document id == characterId (permanent character identity).
+    // uid identifies the owning account; sessionId identifies the one tab
+    // allowed to renew the lease. playerId is kept equal to characterId for
+    // remote-avatar compatibility with older clients.
+    function isValidWorldPresence(data, characterId) {
       return data.keys().hasAll([
-          'uid', 'playerId', 'sessionId', 'characterName', 'region', 'location', 'x', 'y', 'z',
+          'uid', 'characterId', 'playerId', 'sessionId', 'characterName', 'region', 'location', 'x', 'y', 'z',
           'facingAngle', 'animState', 'armorId', 'weaponId',
           'hairTone', 'eyeTone', 'active', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'playerId', 'sessionId', 'characterName', 'region', 'location', 'x', 'y', 'z',
+          'uid', 'characterId', 'playerId', 'sessionId', 'characterName', 'region', 'location', 'x', 'y', 'z',
           'facingAngle', 'animState', 'armorId', 'weaponId',
           'hairTone', 'eyeTone', 'active', 'updatedAt'
         ])
@@ -130,9 +137,11 @@ service cloud.firestore {
         && data.uid.size() <= 128
         && data.uid.matches('^[a-zA-Z0-9_\\-]+$')
         && data.uid == request.auth.uid
+        && data.characterId is string
+        && data.characterId == characterId
+        && data.characterId.matches('^[a-zA-Z0-9_\\-]{8,128}$')
         && data.playerId is string
-        && data.playerId == playerId
-        && data.playerId.matches('^' + request.auth.uid + '_slot_[0-3]
+        && data.playerId == characterId
         && data.sessionId is string && data.sessionId.size() >= 8 && data.sessionId.size() <= 128
         && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 24
         && isValidRegion(data.region)
@@ -335,11 +344,15 @@ service cloud.firestore {
           && isValidCharacterSlot(incoming(), userId)
           && incoming().ownerId == existing().ownerId
           && incoming().slotIndex == existing().slotIndex
+          // characterId is permanent: it may be backfilled once on legacy
+          // saves, but never changed afterwards.
+          && (!existing().keys().hasAny(['characterId'])
+            || incoming().characterId == existing().characterId)
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
           && exists(/databases/$(database)/documents/users/$(userId))
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'hairTone', 'eyeTone', 'region', 'armorId', 'weaponId',
+            'characterId', 'name', 'hairTone', 'eyeTone', 'region', 'armorId', 'weaponId',
             'level', 'xp', 'slimesDefeated', 'posX', 'posY', 'posZ', 'updatedAt'
           ]);
 
@@ -457,396 +470,24 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
-    match /world_presence/{playerId} {
-      // `resource == null` lets the slot-lease transaction read a not-yet-existing document.
-      allow get: if isSignedIn() && (resource == null || resource.data.active == true);
-      allow list: if isSignedIn() && resource.data.active == true;
-
-      // Accept both the legacy per-session UID document and the newer account-slot document.
-      allow create: if isSignedIn()
-        && incoming().updatedAt == request.time
-        && (
-          isValidLegacyWorldPresence(incoming(), playerId)
-          || isValidWorldPresence(incoming(), playerId)
-        );
-
-      // A character lease belongs to one browser session, not merely to an account.
-      // Different slots under the same UID have different document IDs and remain usable
-      // simultaneously. A different session can take over only after the server-time lease expires.
-      allow update: if isSignedIn()
-        && isValidWorldPresence(incoming(), playerId)
-        && existing().uid == request.auth.uid
-        && (
-          existing().sessionId == incoming().sessionId
-          || existing().updatedAt < request.time - duration.value(5, 's')
-        )
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'characterName', 'region', 'location', 'x', 'y', 'z', 'facingAngle',
-          'animState', 'armorId', 'weaponId', 'hairTone', 'eyeTone',
-          'playerId', 'sessionId', 'active', 'updatedAt'
-        ]);
-
-      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
-    }
-
-    // Shared Live Elemental Slimes — combat by ANY player updates slime HP & respawn for ALL players!
-    match /world_slimes/{slimeId} {
-      allow get: if isSignedIn() && isValidId(slimeId);
-      allow list: if isSignedIn() && resource.data.active == true;
-
-      allow create: if isSignedIn()
-        && isValidId(slimeId)
-        && isValidWorldSlime(incoming(), slimeId)
-        && incoming().updatedAt == request.time;
-
-      allow update: if isSignedIn()
-        && isValidId(slimeId)
-        && isValidWorldSlime(incoming(), slimeId)
-        && incoming().slimeId == existing().slimeId
-        && incoming().region == existing().region
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'hp', 'maxHp', 'respawnAtMs', 'lastHitByUid', 'lastHitByName',
-          'hitSeq', 'x', 'z', 'active', 'updatedAt'
-        ]);
-
-      allow delete: if false;
-    }
-
-    // Shared Global World State — Silicon Beacon, Tavern Cheers, Collective Slimes Slain
-    match /world_state/{stateId} {
-      allow get: if isSignedIn() && stateId == 'global';
-      allow list: if false;
-
-      allow create: if isSignedIn()
-        && stateId == 'global'
-        && isValidWorldGlobalState(incoming())
-        && incoming().updatedAt == request.time;
-
-      allow update: if isSignedIn()
-        && stateId == 'global'
-        && isValidWorldGlobalState(incoming())
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'beaconColor', 'totalSlimesSlain', 'tavernCheersCount',
-          'lastHeroUid', 'lastHeroName', 'lastActionText', 'updatedAt'
-        ]);
-
-      allow delete: if false;
-    }
-
-    // Shared Live World Action Events — real-time world impact feed visible to all online players
-    match /world_events/{eventId} {
-      allow get: if isSignedIn() && isValidId(eventId);
-      allow list: if isSignedIn() && resource.data.active == true;
-
-      allow create: if isSignedIn()
-        && isValidId(eventId)
-        && isValidWorldEvent(incoming())
-        && incoming().createdAt == request.time;
-
-      allow update: if false;
-      allow delete: if false;
-    }
-  }
-}
-)
-        && data.playerId.size() <= 180
-        && data.sessionId is string && data.sessionId.size() >= 8 && data.sessionId.size() <= 128
-        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 24
-        && isValidRegion(data.region)
-        && isValidLocation(data.location)
-        && data.x is number && data.x >= -600 && data.x <= 2600
-        && data.y is number && data.y >= -100 && data.y <= 300
-        && data.z is number && data.z >= -600 && data.z <= 600
-        && data.facingAngle is number && data.facingAngle >= -10 && data.facingAngle <= 10
-        && data.animState is string && data.animState.size() <= 16
-        && data.animState in ['idle', 'walk', 'run', 'jump', 'fall', 'land', 'dash', 'attack']
-        && data.armorId is string && data.armorId.size() <= 24
-        && data.armorId in ['none', 'gothic_plate']
-        && isValidHeldItem(data.weaponId)
-        && data.hairTone is string && data.hairTone.size() <= 16
-        && data.hairTone in ['obsidian', 'ash', 'crimson', 'ivory']
-        && data.eyeTone is string && data.eyeTone.size() <= 16
-        && data.eyeTone in ['crimson', 'cyan', 'amber', 'emerald']
-        && data.active is bool
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidWorldSlime(data, slimeId) {
+    // Transitional validator for the previous client, whose presence document
+    // was `world_presence/{uid}_slot_{0-3}` without a characterId field.
+    // Remove once every deployed client writes the characterId format.
+    function isValidLegacySlotPresence(data, docId) {
       return data.keys().hasAll([
-          'slimeId', 'region', 'hp', 'maxHp', 'respawnAtMs',
-          'lastHitByUid', 'lastHitByName', 'hitSeq', 'x', 'z', 'active', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'slimeId', 'region', 'hp', 'maxHp', 'respawnAtMs',
-          'lastHitByUid', 'lastHitByName', 'hitSeq', 'x', 'z', 'active', 'updatedAt'
-        ])
-        && data.slimeId is string && data.slimeId.size() >= 1 && data.slimeId.size() <= 32
-        && data.slimeId == slimeId
-        && isValidRegion(data.region)
-        && data.hp is number && data.hp >= 0 && data.hp <= 20
-        && data.maxHp is number && data.maxHp >= 1 && data.maxHp <= 20
-        && data.respawnAtMs is number && data.respawnAtMs >= 0 && data.respawnAtMs <= 9999999999999
-        && data.lastHitByUid is string && data.lastHitByUid.size() >= 1 && data.lastHitByUid.size() <= 128
-        && data.lastHitByUid == request.auth.uid
-        && data.lastHitByName is string && data.lastHitByName.size() >= 1 && data.lastHitByName.size() <= 24
-        && data.hitSeq is number && data.hitSeq >= 0 && data.hitSeq <= 99999999
-        && data.x is number && data.x >= -600 && data.x <= 600
-        && data.z is number && data.z >= -600 && data.z <= 600
-        && data.active is bool
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidWorldGlobalState(data) {
-      return data.keys().hasAll([
-          'beaconColor', 'totalSlimesSlain', 'tavernCheersCount',
-          'lastHeroUid', 'lastHeroName', 'lastActionText', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'beaconColor', 'totalSlimesSlain', 'tavernCheersCount',
-          'lastHeroUid', 'lastHeroName', 'lastActionText', 'updatedAt'
-        ])
-        && data.beaconColor is string && data.beaconColor.size() <= 16
-        && data.beaconColor in ['cyan', 'crimson', 'amber', 'emerald']
-        && data.totalSlimesSlain is number && data.totalSlimesSlain >= 0 && data.totalSlimesSlain <= 99999999
-        && data.tavernCheersCount is number && data.tavernCheersCount >= 0 && data.tavernCheersCount <= 99999999
-        && data.lastHeroUid is string && data.lastHeroUid.size() >= 1 && data.lastHeroUid.size() <= 128
-        && data.lastHeroUid == request.auth.uid
-        && data.lastHeroName is string && data.lastHeroName.size() >= 1 && data.lastHeroName.size() <= 24
-        && data.lastActionText is string && data.lastActionText.size() >= 1 && data.lastActionText.size() <= 96
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidWorldEvent(data) {
-      return data.keys().hasAll([
-          'actorUid', 'actorName', 'kind', 'region', 'location',
-          'x', 'z', 'message', 'accentHex', 'active', 'createdAt'
-        ])
-        && data.keys().hasOnly([
-          'actorUid', 'actorName', 'kind', 'region', 'location',
-          'x', 'z', 'message', 'accentHex', 'active', 'createdAt'
-        ])
-        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
-        && data.actorUid == request.auth.uid
-        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 24
-        && data.kind is string && data.kind.size() <= 24
-        && data.kind in ['slime_kill', 'tavern_round', 'beacon_pulse', 'player_join']
-        && isValidRegion(data.region)
-        && isValidLocation(data.location)
-        && data.x is number && data.x >= -600 && data.x <= 2600
-        && data.z is number && data.z >= -600 && data.z <= 600
-        && data.message is string && data.message.size() >= 1 && data.message.size() <= 100
-        && data.accentHex is string && data.accentHex.size() >= 4 && data.accentHex.size() <= 12
-        && data.active == true
-        && data.createdAt is timestamp;
-    }
-
-    function isValidStringList(list, maxLen) {
-      return list is list
-        && list.size() <= maxLen
-        && (list.size() == 0 || (list[0] is string && list[0].size() <= 64));
-    }
-
-    function isValidNumberList(list, maxLen) {
-      return list is list
-        && list.size() <= maxLen
-        && (list.size() == 0 || (list[0] is number && list[0] >= 0 && list[0] <= 999));
-    }
-
-    function isValidCloudSave(data, userId) {
-      return data.keys().hasAll([
-          'ownerId', 'slotName', 'region', 'level', 'xp', 'hp', 'maxHp',
-          'mp', 'maxMp', 'gold', 'playTimeSec', 'posX', 'posY', 'posZ',
-          'equippedWeapon', 'equippedArmor', 'equippedRelic',
-          'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
-          'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
-          'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'ownerId', 'slotName', 'region', 'level', 'xp', 'hp', 'maxHp',
-          'mp', 'maxMp', 'gold', 'playTimeSec', 'posX', 'posY', 'posZ',
-          'equippedWeapon', 'equippedArmor', 'equippedRelic',
-          'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
-          'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
-          'createdAt', 'updatedAt'
-        ])
-        && data.ownerId is string
-        && data.ownerId.size() >= 1
-        && data.ownerId.size() <= 128
-        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
-        && data.ownerId == request.auth.uid
-        && data.ownerId == userId
-        && data.slotName is string && data.slotName.size() >= 1 && data.slotName.size() <= 64
-        && data.region is string && data.region.size() >= 1 && data.region.size() <= 64
-        && data.level is number && data.level >= 1 && data.level <= 99
-        && data.xp is number && data.xp >= 0 && data.xp <= 9999999
-        && data.hp is number && data.hp >= 0 && data.hp <= 99999
-        && data.maxHp is number && data.maxHp >= 1 && data.maxHp <= 99999
-        && data.mp is number && data.mp >= 0 && data.mp <= 99999
-        && data.maxMp is number && data.maxMp >= 1 && data.maxMp <= 99999
-        && data.gold is number && data.gold >= 0 && data.gold <= 9999999
-        && data.playTimeSec is number && data.playTimeSec >= 0 && data.playTimeSec <= 99999999
-        && data.posX is number && data.posX >= -1000 && data.posX <= 1000
-        && data.posY is number && data.posY >= -200 && data.posY <= 500
-        && data.posZ is number && data.posZ >= -1000 && data.posZ <= 1000
-        && data.equippedWeapon is string && data.equippedWeapon.size() >= 1 && data.equippedWeapon.size() <= 64
-        && data.equippedArmor is string && data.equippedArmor.size() >= 1 && data.equippedArmor.size() <= 64
-        && data.equippedRelic is string && data.equippedRelic.size() <= 64
-        && isValidStringList(data.activeAbilities, 4)
-        && isValidStringList(data.unlockedAbilities, 8)
-        && isValidStringList(data.inventoryKeys, 40)
-        && isValidNumberList(data.inventoryCounts, 40)
-        && data.inventoryKeys.size() == data.inventoryCounts.size()
-        && data.questStage is number && data.questStage >= 0 && data.questStage <= 20
-        && data.secretFound is bool
-        && data.bossDefeated is bool
-        && data.dragonUnlocked is bool
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    match /users/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
-      allow list: if false;
-
-      allow create: if isSignedIn()
-        && isValidId(userId)
-        && isOwner(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && isOwner(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
-
-      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
-
-      match /characters/{slotId} {
-        allow get: if isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
-
-        allow list: if isValidId(userId)
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
-
-        allow create: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && isValidCharacterSlot(incoming(), userId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId));
-
-        allow update: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && isValidCharacterSlot(incoming(), userId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().slotIndex == existing().slotIndex
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId))
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'hairTone', 'eyeTone', 'region', 'armorId', 'weaponId',
-            'level', 'xp', 'slimesDefeated', 'posX', 'posY', 'posZ', 'updatedAt'
-          ]);
-
-        allow delete: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && exists(/databases/$(database)/documents/users/$(userId));
-      }
-
-      match /saves/{slotId} {
-        allow get: if isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
-
-        allow list: if isValidId(userId)
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
-
-        allow create: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && isValidCloudSave(incoming(), userId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId));
-
-        allow update: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && isValidCloudSave(incoming(), userId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId))
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'slotName', 'region', 'level', 'xp', 'hp', 'maxHp',
-            'mp', 'maxMp', 'gold', 'playTimeSec', 'posX', 'posY', 'posZ',
-            'equippedWeapon', 'equippedArmor', 'equippedRelic',
-            'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
-            'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
-            'updatedAt'
-          ]);
-
-        allow delete: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && exists(/databases/$(database)/documents/users/$(userId));
-      }
-    }
-
-    // Shared Online Multiplayer World Presence (Zero PII — live player avatars in same world & interiors)
-    // Administrative world editor. The verified Firebase token, not client UI state, authorizes writes.
-    match /world_config/{configId} {
-      function isWorldAdmin() {
-        return request.auth != null
-          && request.auth.token.email_verified == true
-          && request.auth.token.email == 'o.otavio.dias.leite@gmail.com';
-      }
-      allow get: if isSignedIn() && configId == 'live';
-      allow list: if false;
-      allow create, update: if isWorldAdmin()
-        && configId == 'live'
-        && request.resource.data.keys().hasOnly(['config', 'updatedAt', 'updatedBy'])
-        && request.resource.data.config is map
-        && request.resource.data.updatedBy == request.auth.uid
-        && request.resource.data.updatedAt == request.time;
-      allow delete: if false;
-    }
-
-    function isValidLegacyWorldPresence(data, playerId) {
-      return data.keys().hasAll([
-          'uid', 'characterName', 'region', 'location', 'x', 'y', 'z',
+          'uid', 'playerId', 'sessionId', 'characterName', 'region', 'location', 'x', 'y', 'z',
           'facingAngle', 'animState', 'armorId', 'weaponId',
           'hairTone', 'eyeTone', 'active', 'updatedAt'
         ])
         && data.keys().hasOnly([
-          'uid', 'characterName', 'region', 'location', 'x', 'y', 'z',
+          'uid', 'playerId', 'sessionId', 'characterName', 'region', 'location', 'x', 'y', 'z',
           'facingAngle', 'animState', 'armorId', 'weaponId',
           'hairTone', 'eyeTone', 'active', 'updatedAt'
         ])
         && data.uid == request.auth.uid
-        && data.uid == playerId
+        && data.playerId == docId
+        && data.playerId.matches('^' + request.auth.uid + '_slot_[0-3]$')
+        && data.sessionId is string && data.sessionId.size() >= 8 && data.sessionId.size() <= 128
         && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 24
         && isValidRegion(data.region)
         && isValidLocation(data.location)
@@ -859,869 +500,72 @@ service cloud.firestore {
         && isValidHeldItem(data.weaponId)
         && data.hairTone is string && data.hairTone in ['obsidian', 'ash', 'crimson', 'ivory']
         && data.eyeTone is string && data.eyeTone in ['crimson', 'cyan', 'amber', 'emerald']
-        && data.active == true
+        && data.active is bool
         && data.updatedAt is timestamp;
     }
 
-    match /world_presence/{playerId} {
-      // `resource == null` lets the slot-lease transaction read a not-yet-existing document.
+    match /world_presence/{characterId} {
+      // `resource == null` lets the lease transaction read a not-yet-existing document.
       allow get: if isSignedIn() && (resource == null || resource.data.active == true);
       allow list: if isSignedIn() && resource.data.active == true;
 
-      // Accept both the legacy per-session UID document and the newer account-slot document.
+      // New clients claim `world_presence/{characterId}`. The legacy
+      // per-account-slot document is still accepted during the transition so
+      // already-deployed clients keep working until they update.
       allow create: if isSignedIn()
         && incoming().updatedAt == request.time
         && (
-          isValidLegacyWorldPresence(incoming(), playerId)
-          || isValidWorldPresence(incoming(), playerId)
+          isValidLegacyWorldPresence(incoming(), characterId)
+          || isValidLegacySlotPresence(incoming(), characterId)
+          || isValidWorldPresence(incoming(), characterId)
         );
 
-      // A live lease can only be renewed by its owner/session. A different
-      // session may take over only after the server-side lease has expired.
+      // A character lease belongs to one browser session, not merely to an
+      // account: renewal requires the same uid + characterId + sessionId.
+      // A different session of the owning account may take over only when
+      // the previous session released the lease (active == false) or it has
+      // been stale for more than five seconds of server time. Different
+      // characters have different documents, so they can be played from
+      // different tabs of the same account simultaneously.
       allow update: if isSignedIn()
-        && (
-          existing().uid == request.auth.uid
-          || existing().updatedAt < request.time - duration.value(15, 's')
-        )
         && incoming().updatedAt == request.time
-        && (
-          isValidLegacyWorldPresence(incoming(), playerId)
-          || isValidWorldPresence(incoming(), playerId)
-        )
         && incoming().diff(existing()).affectedKeys().hasOnly([
           'characterName', 'region', 'location', 'x', 'y', 'z', 'facingAngle',
           'animState', 'armorId', 'weaponId', 'hairTone', 'eyeTone',
           'playerId', 'sessionId', 'active', 'updatedAt'
-        ]);
-
-      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
-    }
-
-    // Shared Live Elemental Slimes — combat by ANY player updates slime HP & respawn for ALL players!
-    match /world_slimes/{slimeId} {
-      allow get: if isSignedIn() && isValidId(slimeId);
-      allow list: if isSignedIn() && resource.data.active == true;
-
-      allow create: if isSignedIn()
-        && isValidId(slimeId)
-        && isValidWorldSlime(incoming(), slimeId)
-        && incoming().updatedAt == request.time;
-
-      allow update: if isSignedIn()
-        && isValidId(slimeId)
-        && isValidWorldSlime(incoming(), slimeId)
-        && incoming().slimeId == existing().slimeId
-        && incoming().region == existing().region
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'hp', 'maxHp', 'respawnAtMs', 'lastHitByUid', 'lastHitByName',
-          'hitSeq', 'x', 'z', 'active', 'updatedAt'
-        ]);
-
-      allow delete: if false;
-    }
-
-    // Shared Global World State — Silicon Beacon, Tavern Cheers, Collective Slimes Slain
-    match /world_state/{stateId} {
-      allow get: if isSignedIn() && stateId == 'global';
-      allow list: if false;
-
-      allow create: if isSignedIn()
-        && stateId == 'global'
-        && isValidWorldGlobalState(incoming())
-        && incoming().updatedAt == request.time;
-
-      allow update: if isSignedIn()
-        && stateId == 'global'
-        && isValidWorldGlobalState(incoming())
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'beaconColor', 'totalSlimesSlain', 'tavernCheersCount',
-          'lastHeroUid', 'lastHeroName', 'lastActionText', 'updatedAt'
-        ]);
-
-      allow delete: if false;
-    }
-
-    // Shared Live World Action Events — real-time world impact feed visible to all online players
-    match /world_events/{eventId} {
-      allow get: if isSignedIn() && isValidId(eventId);
-      allow list: if isSignedIn() && resource.data.active == true;
-
-      allow create: if isSignedIn()
-        && isValidId(eventId)
-        && isValidWorldEvent(incoming())
-        && incoming().createdAt == request.time;
-
-      allow update: if false;
-      allow delete: if false;
-    }
-  }
-}
-)
-        && data.sessionId is string && data.sessionId.size() >= 8 && data.sessionId.size() <= 128
-        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 24
-        && isValidRegion(data.region)
-        && isValidLocation(data.location)
-        && data.x is number && data.x >= -600 && data.x <= 2600
-        && data.y is number && data.y >= -100 && data.y <= 300
-        && data.z is number && data.z >= -600 && data.z <= 600
-        && data.facingAngle is number && data.facingAngle >= -10 && data.facingAngle <= 10
-        && data.animState is string && data.animState.size() <= 16
-        && data.animState in ['idle', 'walk', 'run', 'jump', 'fall', 'land', 'dash', 'attack']
-        && data.armorId is string && data.armorId.size() <= 24
-        && data.armorId in ['none', 'gothic_plate']
-        && isValidHeldItem(data.weaponId)
-        && data.hairTone is string && data.hairTone.size() <= 16
-        && data.hairTone in ['obsidian', 'ash', 'crimson', 'ivory']
-        && data.eyeTone is string && data.eyeTone.size() <= 16
-        && data.eyeTone in ['crimson', 'cyan', 'amber', 'emerald']
-        && data.active is bool
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidWorldSlime(data, slimeId) {
-      return data.keys().hasAll([
-          'slimeId', 'region', 'hp', 'maxHp', 'respawnAtMs',
-          'lastHitByUid', 'lastHitByName', 'hitSeq', 'x', 'z', 'active', 'updatedAt'
         ])
-        && data.keys().hasOnly([
-          'slimeId', 'region', 'hp', 'maxHp', 'respawnAtMs',
-          'lastHitByUid', 'lastHitByName', 'hitSeq', 'x', 'z', 'active', 'updatedAt'
-        ])
-        && data.slimeId is string && data.slimeId.size() >= 1 && data.slimeId.size() <= 32
-        && data.slimeId == slimeId
-        && isValidRegion(data.region)
-        && data.hp is number && data.hp >= 0 && data.hp <= 20
-        && data.maxHp is number && data.maxHp >= 1 && data.maxHp <= 20
-        && data.respawnAtMs is number && data.respawnAtMs >= 0 && data.respawnAtMs <= 9999999999999
-        && data.lastHitByUid is string && data.lastHitByUid.size() >= 1 && data.lastHitByUid.size() <= 128
-        && data.lastHitByUid == request.auth.uid
-        && data.lastHitByName is string && data.lastHitByName.size() >= 1 && data.lastHitByName.size() <= 24
-        && data.hitSeq is number && data.hitSeq >= 0 && data.hitSeq <= 99999999
-        && data.x is number && data.x >= -600 && data.x <= 600
-        && data.z is number && data.z >= -600 && data.z <= 600
-        && data.active is bool
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidWorldGlobalState(data) {
-      return data.keys().hasAll([
-          'beaconColor', 'totalSlimesSlain', 'tavernCheersCount',
-          'lastHeroUid', 'lastHeroName', 'lastActionText', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'beaconColor', 'totalSlimesSlain', 'tavernCheersCount',
-          'lastHeroUid', 'lastHeroName', 'lastActionText', 'updatedAt'
-        ])
-        && data.beaconColor is string && data.beaconColor.size() <= 16
-        && data.beaconColor in ['cyan', 'crimson', 'amber', 'emerald']
-        && data.totalSlimesSlain is number && data.totalSlimesSlain >= 0 && data.totalSlimesSlain <= 99999999
-        && data.tavernCheersCount is number && data.tavernCheersCount >= 0 && data.tavernCheersCount <= 99999999
-        && data.lastHeroUid is string && data.lastHeroUid.size() >= 1 && data.lastHeroUid.size() <= 128
-        && data.lastHeroUid == request.auth.uid
-        && data.lastHeroName is string && data.lastHeroName.size() >= 1 && data.lastHeroName.size() <= 24
-        && data.lastActionText is string && data.lastActionText.size() >= 1 && data.lastActionText.size() <= 96
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidWorldEvent(data) {
-      return data.keys().hasAll([
-          'actorUid', 'actorName', 'kind', 'region', 'location',
-          'x', 'z', 'message', 'accentHex', 'active', 'createdAt'
-        ])
-        && data.keys().hasOnly([
-          'actorUid', 'actorName', 'kind', 'region', 'location',
-          'x', 'z', 'message', 'accentHex', 'active', 'createdAt'
-        ])
-        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
-        && data.actorUid == request.auth.uid
-        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 24
-        && data.kind is string && data.kind.size() <= 24
-        && data.kind in ['slime_kill', 'tavern_round', 'beacon_pulse', 'player_join']
-        && isValidRegion(data.region)
-        && isValidLocation(data.location)
-        && data.x is number && data.x >= -600 && data.x <= 2600
-        && data.z is number && data.z >= -600 && data.z <= 600
-        && data.message is string && data.message.size() >= 1 && data.message.size() <= 100
-        && data.accentHex is string && data.accentHex.size() >= 4 && data.accentHex.size() <= 12
-        && data.active == true
-        && data.createdAt is timestamp;
-    }
-
-    function isValidStringList(list, maxLen) {
-      return list is list
-        && list.size() <= maxLen
-        && (list.size() == 0 || (list[0] is string && list[0].size() <= 64));
-    }
-
-    function isValidNumberList(list, maxLen) {
-      return list is list
-        && list.size() <= maxLen
-        && (list.size() == 0 || (list[0] is number && list[0] >= 0 && list[0] <= 999));
-    }
-
-    function isValidCloudSave(data, userId) {
-      return data.keys().hasAll([
-          'ownerId', 'slotName', 'region', 'level', 'xp', 'hp', 'maxHp',
-          'mp', 'maxMp', 'gold', 'playTimeSec', 'posX', 'posY', 'posZ',
-          'equippedWeapon', 'equippedArmor', 'equippedRelic',
-          'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
-          'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
-          'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'ownerId', 'slotName', 'region', 'level', 'xp', 'hp', 'maxHp',
-          'mp', 'maxMp', 'gold', 'playTimeSec', 'posX', 'posY', 'posZ',
-          'equippedWeapon', 'equippedArmor', 'equippedRelic',
-          'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
-          'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
-          'createdAt', 'updatedAt'
-        ])
-        && data.ownerId is string
-        && data.ownerId.size() >= 1
-        && data.ownerId.size() <= 128
-        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
-        && data.ownerId == request.auth.uid
-        && data.ownerId == userId
-        && data.slotName is string && data.slotName.size() >= 1 && data.slotName.size() <= 64
-        && data.region is string && data.region.size() >= 1 && data.region.size() <= 64
-        && data.level is number && data.level >= 1 && data.level <= 99
-        && data.xp is number && data.xp >= 0 && data.xp <= 9999999
-        && data.hp is number && data.hp >= 0 && data.hp <= 99999
-        && data.maxHp is number && data.maxHp >= 1 && data.maxHp <= 99999
-        && data.mp is number && data.mp >= 0 && data.mp <= 99999
-        && data.maxMp is number && data.maxMp >= 1 && data.maxMp <= 99999
-        && data.gold is number && data.gold >= 0 && data.gold <= 9999999
-        && data.playTimeSec is number && data.playTimeSec >= 0 && data.playTimeSec <= 99999999
-        && data.posX is number && data.posX >= -1000 && data.posX <= 1000
-        && data.posY is number && data.posY >= -200 && data.posY <= 500
-        && data.posZ is number && data.posZ >= -1000 && data.posZ <= 1000
-        && data.equippedWeapon is string && data.equippedWeapon.size() >= 1 && data.equippedWeapon.size() <= 64
-        && data.equippedArmor is string && data.equippedArmor.size() >= 1 && data.equippedArmor.size() <= 64
-        && data.equippedRelic is string && data.equippedRelic.size() <= 64
-        && isValidStringList(data.activeAbilities, 4)
-        && isValidStringList(data.unlockedAbilities, 8)
-        && isValidStringList(data.inventoryKeys, 40)
-        && isValidNumberList(data.inventoryCounts, 40)
-        && data.inventoryKeys.size() == data.inventoryCounts.size()
-        && data.questStage is number && data.questStage >= 0 && data.questStage <= 20
-        && data.secretFound is bool
-        && data.bossDefeated is bool
-        && data.dragonUnlocked is bool
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    match /users/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
-      allow list: if false;
-
-      allow create: if isSignedIn()
-        && isValidId(userId)
-        && isOwner(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && isOwner(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
-
-      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
-
-      match /characters/{slotId} {
-        allow get: if isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
-
-        allow list: if isValidId(userId)
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
-
-        allow create: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && isValidCharacterSlot(incoming(), userId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId));
-
-        allow update: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && isValidCharacterSlot(incoming(), userId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().slotIndex == existing().slotIndex
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId))
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'hairTone', 'eyeTone', 'region', 'armorId', 'weaponId',
-            'level', 'xp', 'slimesDefeated', 'posX', 'posY', 'posZ', 'updatedAt'
-          ]);
-
-        allow delete: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && exists(/databases/$(database)/documents/users/$(userId));
-      }
-
-      match /saves/{slotId} {
-        allow get: if isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
-
-        allow list: if isValidId(userId)
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
-
-        allow create: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && isValidCloudSave(incoming(), userId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId));
-
-        allow update: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && isValidCloudSave(incoming(), userId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId))
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'slotName', 'region', 'level', 'xp', 'hp', 'maxHp',
-            'mp', 'maxMp', 'gold', 'playTimeSec', 'posX', 'posY', 'posZ',
-            'equippedWeapon', 'equippedArmor', 'equippedRelic',
-            'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
-            'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
-            'updatedAt'
-          ]);
-
-        allow delete: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && exists(/databases/$(database)/documents/users/$(userId));
-      }
-    }
-
-    // Shared Online Multiplayer World Presence (Zero PII — live player avatars in same world & interiors)
-    // Shared persona catalog: authenticated players (including anonymous guests) can read presets.
-    // Only the verified project administrator can create, edit, or remove persona definitions.
-    match /personas/{personaId} {
-      function isPersonaAdmin() {
-        return request.auth != null
-          && request.auth.token.email_verified == true
-          && request.auth.token.email == 'o.otavio.dias.leite@gmail.com';
-      }
-      allow get, list: if isSignedIn();
-      allow create, update: if isPersonaAdmin();
-      allow delete: if isPersonaAdmin();
-    }
-
-    // Administrative world editor. The verified Firebase token, not client UI state, authorizes writes.
-    match /world_config/{configId} {
-      function isWorldAdmin() {
-        return request.auth != null
-          && request.auth.token.email_verified == true
-          && request.auth.token.email == 'o.otavio.dias.leite@gmail.com';
-      }
-      // Published world content is readable by every authenticated player; only the verified admin may write it.
-      allow get: if isSignedIn() && configId == 'live';
-      allow list: if false;
-      allow create, update: if isWorldAdmin()
-        && configId == 'live'
-        && request.resource.data.keys().hasOnly(['config', 'updatedAt', 'updatedBy'])
-        && request.resource.data.config is map
-        && request.resource.data.updatedBy == request.auth.uid
-        && request.resource.data.updatedAt == request.time;
-      allow delete: if false;
-    }
-
-    function isValidLegacyWorldPresence(data, playerId) {
-      return data.keys().hasAll([
-          'uid', 'characterName', 'region', 'location', 'x', 'y', 'z',
-          'facingAngle', 'animState', 'armorId', 'weaponId',
-          'hairTone', 'eyeTone', 'active', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'uid', 'characterName', 'region', 'location', 'x', 'y', 'z',
-          'facingAngle', 'animState', 'armorId', 'weaponId',
-          'hairTone', 'eyeTone', 'active', 'updatedAt'
-        ])
-        && data.uid == request.auth.uid
-        && data.uid == playerId
-        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 24
-        && isValidRegion(data.region)
-        && isValidLocation(data.location)
-        && data.x is number && data.x >= -600 && data.x <= 2600
-        && data.y is number && data.y >= -100 && data.y <= 300
-        && data.z is number && data.z >= -600 && data.z <= 600
-        && data.facingAngle is number && data.facingAngle >= -10 && data.facingAngle <= 10
-        && data.animState is string && data.animState in ['idle', 'walk', 'run', 'jump', 'fall', 'land', 'dash', 'attack']
-        && data.armorId is string && data.armorId in ['none', 'gothic_plate']
-        && isValidHeldItem(data.weaponId)
-        && data.hairTone is string && data.hairTone in ['obsidian', 'ash', 'crimson', 'ivory']
-        && data.eyeTone is string && data.eyeTone in ['crimson', 'cyan', 'amber', 'emerald']
-        && data.active == true
-        && data.updatedAt is timestamp;
-    }
-
-    match /world_presence/{playerId} {
-      // `resource == null` lets the slot-lease transaction read a not-yet-existing document.
-      allow get: if isSignedIn() && (resource == null || resource.data.active == true);
-      allow list: if isSignedIn() && resource.data.active == true;
-
-      // Accept both the legacy per-session UID document and the newer account-slot document.
-      allow create: if isSignedIn()
-        && incoming().updatedAt == request.time
         && (
-          isValidLegacyWorldPresence(incoming(), playerId)
-          || isValidWorldPresence(incoming(), playerId)
+          (
+            existing().keys().hasAny(['characterId'])
+            && isValidWorldPresence(incoming(), characterId)
+            && existing().uid == request.auth.uid
+            && existing().characterId == incoming().characterId
+            && (
+              existing().sessionId == incoming().sessionId
+              || existing().active == false
+              || existing().updatedAt < request.time - duration.value(5, 's')
+            )
+          )
+          || (
+            // Transitional legacy slot document, same session/expiry rules.
+            !existing().keys().hasAny(['characterId'])
+            && isValidLegacySlotPresence(incoming(), characterId)
+            && existing().uid == request.auth.uid
+            && (
+              existing().sessionId == incoming().sessionId
+              || existing().active == false
+              || existing().updatedAt < request.time - duration.value(5, 's')
+            )
+          )
         );
 
-      // A live lease can only be renewed by its owner/session. A different
-      // session may take over only after the server-side lease has expired.
-      allow update: if isSignedIn()
-        && (
-          existing().sessionId == incoming().sessionId
-          || existing().updatedAt < request.time - duration.value(15, 's')
-        )
-        && incoming().updatedAt == request.time
-        && (
-          isValidLegacyWorldPresence(incoming(), playerId)
-          || isValidWorldPresence(incoming(), playerId)
-        )
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'characterName', 'region', 'location', 'x', 'y', 'z', 'facingAngle',
-          'animState', 'armorId', 'weaponId', 'hairTone', 'eyeTone',
-          'playerId', 'sessionId', 'active', 'updatedAt'
-        ]);
-
-      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
-    }
-
-    // Shared Live Elemental Slimes — combat by ANY player updates slime HP & respawn for ALL players!
-    match /world_slimes/{slimeId} {
-      allow get: if isSignedIn() && isValidId(slimeId);
-      allow list: if isSignedIn() && resource.data.active == true;
-
-      allow create: if isSignedIn()
-        && isValidId(slimeId)
-        && isValidWorldSlime(incoming(), slimeId)
-        && incoming().updatedAt == request.time;
-
-      allow update: if isSignedIn()
-        && isValidId(slimeId)
-        && isValidWorldSlime(incoming(), slimeId)
-        && incoming().slimeId == existing().slimeId
-        && incoming().region == existing().region
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'hp', 'maxHp', 'respawnAtMs', 'lastHitByUid', 'lastHitByName',
-          'hitSeq', 'x', 'z', 'active', 'updatedAt'
-        ]);
-
-      allow delete: if false;
-    }
-
-    // Shared Global World State — Silicon Beacon, Tavern Cheers, Collective Slimes Slain
-    match /world_state/{stateId} {
-      allow get: if isSignedIn() && stateId == 'global';
-      allow list: if false;
-
-      allow create: if isSignedIn()
-        && stateId == 'global'
-        && isValidWorldGlobalState(incoming())
-        && incoming().updatedAt == request.time;
-
-      allow update: if isSignedIn()
-        && stateId == 'global'
-        && isValidWorldGlobalState(incoming())
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'beaconColor', 'totalSlimesSlain', 'tavernCheersCount',
-          'lastHeroUid', 'lastHeroName', 'lastActionText', 'updatedAt'
-        ]);
-
-      allow delete: if false;
-    }
-
-    // Shared Live World Action Events — real-time world impact feed visible to all online players
-    match /world_events/{eventId} {
-      allow get: if isSignedIn() && isValidId(eventId);
-      allow list: if isSignedIn() && resource.data.active == true;
-
-      allow create: if isSignedIn()
-        && isValidId(eventId)
-        && isValidWorldEvent(incoming())
-        && incoming().createdAt == request.time;
-
-      allow update: if false;
-      allow delete: if false;
-    }
-  }
-}
-)
-        && data.playerId.size() <= 180
-        && data.sessionId is string && data.sessionId.size() >= 8 && data.sessionId.size() <= 128
-        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 24
-        && isValidRegion(data.region)
-        && isValidLocation(data.location)
-        && data.x is number && data.x >= -600 && data.x <= 2600
-        && data.y is number && data.y >= -100 && data.y <= 300
-        && data.z is number && data.z >= -600 && data.z <= 600
-        && data.facingAngle is number && data.facingAngle >= -10 && data.facingAngle <= 10
-        && data.animState is string && data.animState.size() <= 16
-        && data.animState in ['idle', 'walk', 'run', 'jump', 'fall', 'land', 'dash', 'attack']
-        && data.armorId is string && data.armorId.size() <= 24
-        && data.armorId in ['none', 'gothic_plate']
-        && isValidHeldItem(data.weaponId)
-        && data.hairTone is string && data.hairTone.size() <= 16
-        && data.hairTone in ['obsidian', 'ash', 'crimson', 'ivory']
-        && data.eyeTone is string && data.eyeTone.size() <= 16
-        && data.eyeTone in ['crimson', 'cyan', 'amber', 'emerald']
-        && data.active is bool
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidWorldSlime(data, slimeId) {
-      return data.keys().hasAll([
-          'slimeId', 'region', 'hp', 'maxHp', 'respawnAtMs',
-          'lastHitByUid', 'lastHitByName', 'hitSeq', 'x', 'z', 'active', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'slimeId', 'region', 'hp', 'maxHp', 'respawnAtMs',
-          'lastHitByUid', 'lastHitByName', 'hitSeq', 'x', 'z', 'active', 'updatedAt'
-        ])
-        && data.slimeId is string && data.slimeId.size() >= 1 && data.slimeId.size() <= 32
-        && data.slimeId == slimeId
-        && isValidRegion(data.region)
-        && data.hp is number && data.hp >= 0 && data.hp <= 20
-        && data.maxHp is number && data.maxHp >= 1 && data.maxHp <= 20
-        && data.respawnAtMs is number && data.respawnAtMs >= 0 && data.respawnAtMs <= 9999999999999
-        && data.lastHitByUid is string && data.lastHitByUid.size() >= 1 && data.lastHitByUid.size() <= 128
-        && data.lastHitByUid == request.auth.uid
-        && data.lastHitByName is string && data.lastHitByName.size() >= 1 && data.lastHitByName.size() <= 24
-        && data.hitSeq is number && data.hitSeq >= 0 && data.hitSeq <= 99999999
-        && data.x is number && data.x >= -600 && data.x <= 600
-        && data.z is number && data.z >= -600 && data.z <= 600
-        && data.active is bool
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidWorldGlobalState(data) {
-      return data.keys().hasAll([
-          'beaconColor', 'totalSlimesSlain', 'tavernCheersCount',
-          'lastHeroUid', 'lastHeroName', 'lastActionText', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'beaconColor', 'totalSlimesSlain', 'tavernCheersCount',
-          'lastHeroUid', 'lastHeroName', 'lastActionText', 'updatedAt'
-        ])
-        && data.beaconColor is string && data.beaconColor.size() <= 16
-        && data.beaconColor in ['cyan', 'crimson', 'amber', 'emerald']
-        && data.totalSlimesSlain is number && data.totalSlimesSlain >= 0 && data.totalSlimesSlain <= 99999999
-        && data.tavernCheersCount is number && data.tavernCheersCount >= 0 && data.tavernCheersCount <= 99999999
-        && data.lastHeroUid is string && data.lastHeroUid.size() >= 1 && data.lastHeroUid.size() <= 128
-        && data.lastHeroUid == request.auth.uid
-        && data.lastHeroName is string && data.lastHeroName.size() >= 1 && data.lastHeroName.size() <= 24
-        && data.lastActionText is string && data.lastActionText.size() >= 1 && data.lastActionText.size() <= 96
-        && data.updatedAt is timestamp;
-    }
-
-    function isValidWorldEvent(data) {
-      return data.keys().hasAll([
-          'actorUid', 'actorName', 'kind', 'region', 'location',
-          'x', 'z', 'message', 'accentHex', 'active', 'createdAt'
-        ])
-        && data.keys().hasOnly([
-          'actorUid', 'actorName', 'kind', 'region', 'location',
-          'x', 'z', 'message', 'accentHex', 'active', 'createdAt'
-        ])
-        && data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128
-        && data.actorUid == request.auth.uid
-        && data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 24
-        && data.kind is string && data.kind.size() <= 24
-        && data.kind in ['slime_kill', 'tavern_round', 'beacon_pulse', 'player_join']
-        && isValidRegion(data.region)
-        && isValidLocation(data.location)
-        && data.x is number && data.x >= -600 && data.x <= 2600
-        && data.z is number && data.z >= -600 && data.z <= 600
-        && data.message is string && data.message.size() >= 1 && data.message.size() <= 100
-        && data.accentHex is string && data.accentHex.size() >= 4 && data.accentHex.size() <= 12
-        && data.active == true
-        && data.createdAt is timestamp;
-    }
-
-    function isValidStringList(list, maxLen) {
-      return list is list
-        && list.size() <= maxLen
-        && (list.size() == 0 || (list[0] is string && list[0].size() <= 64));
-    }
-
-    function isValidNumberList(list, maxLen) {
-      return list is list
-        && list.size() <= maxLen
-        && (list.size() == 0 || (list[0] is number && list[0] >= 0 && list[0] <= 999));
-    }
-
-    function isValidCloudSave(data, userId) {
-      return data.keys().hasAll([
-          'ownerId', 'slotName', 'region', 'level', 'xp', 'hp', 'maxHp',
-          'mp', 'maxMp', 'gold', 'playTimeSec', 'posX', 'posY', 'posZ',
-          'equippedWeapon', 'equippedArmor', 'equippedRelic',
-          'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
-          'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
-          'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'ownerId', 'slotName', 'region', 'level', 'xp', 'hp', 'maxHp',
-          'mp', 'maxMp', 'gold', 'playTimeSec', 'posX', 'posY', 'posZ',
-          'equippedWeapon', 'equippedArmor', 'equippedRelic',
-          'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
-          'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
-          'createdAt', 'updatedAt'
-        ])
-        && data.ownerId is string
-        && data.ownerId.size() >= 1
-        && data.ownerId.size() <= 128
-        && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$')
-        && data.ownerId == request.auth.uid
-        && data.ownerId == userId
-        && data.slotName is string && data.slotName.size() >= 1 && data.slotName.size() <= 64
-        && data.region is string && data.region.size() >= 1 && data.region.size() <= 64
-        && data.level is number && data.level >= 1 && data.level <= 99
-        && data.xp is number && data.xp >= 0 && data.xp <= 9999999
-        && data.hp is number && data.hp >= 0 && data.hp <= 99999
-        && data.maxHp is number && data.maxHp >= 1 && data.maxHp <= 99999
-        && data.mp is number && data.mp >= 0 && data.mp <= 99999
-        && data.maxMp is number && data.maxMp >= 1 && data.maxMp <= 99999
-        && data.gold is number && data.gold >= 0 && data.gold <= 9999999
-        && data.playTimeSec is number && data.playTimeSec >= 0 && data.playTimeSec <= 99999999
-        && data.posX is number && data.posX >= -1000 && data.posX <= 1000
-        && data.posY is number && data.posY >= -200 && data.posY <= 500
-        && data.posZ is number && data.posZ >= -1000 && data.posZ <= 1000
-        && data.equippedWeapon is string && data.equippedWeapon.size() >= 1 && data.equippedWeapon.size() <= 64
-        && data.equippedArmor is string && data.equippedArmor.size() >= 1 && data.equippedArmor.size() <= 64
-        && data.equippedRelic is string && data.equippedRelic.size() <= 64
-        && isValidStringList(data.activeAbilities, 4)
-        && isValidStringList(data.unlockedAbilities, 8)
-        && isValidStringList(data.inventoryKeys, 40)
-        && isValidNumberList(data.inventoryCounts, 40)
-        && data.inventoryKeys.size() == data.inventoryCounts.size()
-        && data.questStage is number && data.questStage >= 0 && data.questStage <= 20
-        && data.secretFound is bool
-        && data.bossDefeated is bool
-        && data.dragonUnlocked is bool
-        && data.createdAt is timestamp
-        && data.updatedAt is timestamp;
-    }
-
-    match /users/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
-      allow list: if false;
-
-      allow create: if isSignedIn()
-        && isValidId(userId)
-        && isOwner(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().createdAt == request.time
-        && incoming().updatedAt == request.time;
-
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && isOwner(userId)
-        && isValidUserProfile(incoming(), userId)
-        && incoming().uid == existing().uid
-        && incoming().createdAt == existing().createdAt
-        && incoming().updatedAt == request.time
-        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'updatedAt']);
-
-      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
-
-      match /characters/{slotId} {
-        allow get: if isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
-
-        allow list: if isValidId(userId)
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
-
-        allow create: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && isValidCharacterSlot(incoming(), userId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId));
-
-        allow update: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && isValidCharacterSlot(incoming(), userId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().slotIndex == existing().slotIndex
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId))
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'name', 'hairTone', 'eyeTone', 'region', 'armorId', 'weaponId',
-            'level', 'xp', 'slimesDefeated', 'posX', 'posY', 'posZ', 'updatedAt'
-          ]);
-
-        allow delete: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && exists(/databases/$(database)/documents/users/$(userId));
-      }
-
-      match /saves/{slotId} {
-        allow get: if isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
-
-        allow list: if isValidId(userId)
-          && isOwner(userId)
-          && resource.data.ownerId == request.auth.uid;
-
-        allow create: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && isValidCloudSave(incoming(), userId)
-          && incoming().createdAt == request.time
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId));
-
-        allow update: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && isValidCloudSave(incoming(), userId)
-          && incoming().ownerId == existing().ownerId
-          && incoming().createdAt == existing().createdAt
-          && incoming().updatedAt == request.time
-          && exists(/databases/$(database)/documents/users/$(userId))
-          && incoming().diff(existing()).affectedKeys().hasOnly([
-            'slotName', 'region', 'level', 'xp', 'hp', 'maxHp',
-            'mp', 'maxMp', 'gold', 'playTimeSec', 'posX', 'posY', 'posZ',
-            'equippedWeapon', 'equippedArmor', 'equippedRelic',
-            'activeAbilities', 'unlockedAbilities', 'inventoryKeys', 'inventoryCounts',
-            'questStage', 'secretFound', 'bossDefeated', 'dragonUnlocked',
-            'updatedAt'
-          ]);
-
-        allow delete: if isSignedIn()
-          && isValidId(userId)
-          && isValidId(slotId)
-          && isOwner(userId)
-          && exists(/databases/$(database)/documents/users/$(userId));
-      }
-    }
-
-    // Shared Online Multiplayer World Presence (Zero PII — live player avatars in same world & interiors)
-    // Administrative world editor. The verified Firebase token, not client UI state, authorizes writes.
-    match /world_config/{configId} {
-      function isWorldAdmin() {
-        return request.auth != null
-          && request.auth.token.email_verified == true
-          && request.auth.token.email == 'o.otavio.dias.leite@gmail.com';
-      }
-      allow get: if isSignedIn() && configId == 'live';
-      allow list: if false;
-      allow create, update: if isWorldAdmin()
-        && configId == 'live'
-        && request.resource.data.keys().hasOnly(['config', 'updatedAt', 'updatedBy'])
-        && request.resource.data.config is map
-        && request.resource.data.updatedBy == request.auth.uid
-        && request.resource.data.updatedAt == request.time;
-      allow delete: if false;
-    }
-
-    function isValidLegacyWorldPresence(data, playerId) {
-      return data.keys().hasAll([
-          'uid', 'characterName', 'region', 'location', 'x', 'y', 'z',
-          'facingAngle', 'animState', 'armorId', 'weaponId',
-          'hairTone', 'eyeTone', 'active', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'uid', 'characterName', 'region', 'location', 'x', 'y', 'z',
-          'facingAngle', 'animState', 'armorId', 'weaponId',
-          'hairTone', 'eyeTone', 'active', 'updatedAt'
-        ])
-        && data.uid == request.auth.uid
-        && data.uid == playerId
-        && data.characterName is string && data.characterName.size() >= 1 && data.characterName.size() <= 24
-        && isValidRegion(data.region)
-        && isValidLocation(data.location)
-        && data.x is number && data.x >= -600 && data.x <= 2600
-        && data.y is number && data.y >= -100 && data.y <= 300
-        && data.z is number && data.z >= -600 && data.z <= 600
-        && data.facingAngle is number && data.facingAngle >= -10 && data.facingAngle <= 10
-        && data.animState is string && data.animState in ['idle', 'walk', 'run', 'jump', 'fall', 'land', 'dash', 'attack']
-        && data.armorId is string && data.armorId in ['none', 'gothic_plate']
-        && isValidHeldItem(data.weaponId)
-        && data.hairTone is string && data.hairTone in ['obsidian', 'ash', 'crimson', 'ivory']
-        && data.eyeTone is string && data.eyeTone in ['crimson', 'cyan', 'amber', 'emerald']
-        && data.active == true
-        && data.updatedAt is timestamp;
-    }
-
-    match /world_presence/{playerId} {
-      // `resource == null` lets the slot-lease transaction read a not-yet-existing document.
-      allow get: if isSignedIn() && (resource == null || resource.data.active == true);
-      allow list: if isSignedIn() && resource.data.active == true;
-
-      // Accept both the legacy per-session UID document and the newer account-slot document.
-      allow create: if isSignedIn()
-        && incoming().updatedAt == request.time
-        && (
-          isValidLegacyWorldPresence(incoming(), playerId)
-          || isValidWorldPresence(incoming(), playerId)
-        );
-
-      // A live lease can only be renewed by its owner/session. A different
-      // session may take over only after the server-side lease has expired.
-      allow update: if isSignedIn()
-        && (
-          existing().uid == request.auth.uid
-          || existing().updatedAt < request.time - duration.value(15, 's')
-        )
-        && incoming().updatedAt == request.time
-        && (
-          isValidLegacyWorldPresence(incoming(), playerId)
-          || isValidWorldPresence(incoming(), playerId)
-        )
-        && incoming().diff(existing()).affectedKeys().hasOnly([
-          'characterName', 'region', 'location', 'x', 'y', 'z', 'facingAngle',
-          'animState', 'armorId', 'weaponId', 'hairTone', 'eyeTone',
-          'playerId', 'sessionId', 'active', 'updatedAt'
-        ]);
-
-      allow delete: if isSignedIn() && resource.data.uid == request.auth.uid;
+      // New-format leases are released with a soft update (active == false)
+      // by the owning session, never deleted, so a stale tab cannot delete a
+      // newer session's reservation. Legacy documents may still be deleted
+      // by their owner during the transition.
+      allow delete: if isSignedIn()
+        && resource.data.uid == request.auth.uid
+        && !resource.data.keys().hasAny(['characterId']);
     }
 
     // Shared Live Elemental Slimes — combat by ANY player updates slime HP & respawn for ALL players!
