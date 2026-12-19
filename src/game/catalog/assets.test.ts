@@ -4,6 +4,7 @@ import {
   ASSET_CATALOG,
   GROUP_IDS,
   ASSETS_BY_ID,
+  BASE_MANNEQUIN_WALK_FRAMES,
   PLAYER_WALK_FRAMES,
   assetsByKind,
   getAsset,
@@ -85,22 +86,48 @@ test('armas são hand-item com grip, nunca equipment (correção do Otávio)', (
   assert.equal(getAsset('weapon.espada')?.kind, 'hand-item');
 });
 
-test('player padrão 3x3: 8 direções e 3 frames por direção', () => {
-  const player = getAsset('player.capa-vermelha');
+test('player jogável = base sem nada 1x3: 5 linhas + flip p/ oeste = 8 direções', () => {
+  const player = getAsset('player.base-sem-nada');
   assert.ok(player);
   assert.equal(player.kind, 'player');
+  // Linhas desenhadas: S frente, SE diagonal-frente, E lado,
+  // NE diagonal-costas, N costas. Oeste espelha o leste (flip).
+  const expectedRow = { S: 0, SE: 1, E: 2, NE: 3, N: 4, NW: 3, W: 2, SW: 1 };
   for (const dir of DIRECTIONS) {
     assert.ok(player.directions?.[dir], `player sem direção ${dir}`);
     assert.ok(player.topDownDirections?.[dir], `player sem topDown ${dir}`);
     const frames = PLAYER_WALK_FRAMES[dir];
-    assert.equal(frames.length, 3, `${dir}: frames`);
-    assert.ok(frames.every((f) => f.cols === 3 && f.rows === 8), `${dir}: grade 3x8`);
+    assert.equal(frames.length, 3, `${dir}: frames passo/meio/passo`);
+    assert.ok(frames.every((f) => f.sheet === 'basemanequim'), `${dir}: sheet`);
+    assert.ok(frames.every((f) => f.cols === 3 && f.rows === 5), `${dir}: grade 3x5`);
     assert.ok(frames.every(inGrid), `${dir}: frame fora da grade`);
+    assert.deepEqual(frames.map((f) => f.col), [0, 1, 2], `${dir}: colunas`);
+    assert.ok(frames.every((f) => f.row === expectedRow[dir]), `${dir}: linha`);
+    const mirrored = dir === 'SW' || dir === 'W' || dir === 'NW';
+    assert.ok(frames.every((f) => !!f.flipX === mirrored), `${dir}: flip`);
     assert.deepEqual(player.directions?.[dir], frames[1]); // parado = meio
   }
-  // cada direção é uma linha distinta da sheet
-  const rows = DIRECTIONS.map((dir) => PLAYER_WALK_FRAMES[dir][0].row);
-  assert.equal(new Set(rows).size, 8);
+});
+
+test('camisa/calça registrada como camada de roupa nos mesmos eixos', () => {
+  const mannequin = getAsset('player.base-sem-nada');
+  assert.ok(mannequin);
+  assert.equal(mannequin.kind, 'player');
+  for (const dir of DIRECTIONS) {
+    const frames = BASE_MANNEQUIN_WALK_FRAMES[dir];
+    assert.equal(frames.length, 3, `${dir}: frames`);
+    assert.ok(frames.every((f) => f.sheet === 'basemanequim'), `${dir}: sheet`);
+    assert.ok(frames.every((f) => f.cols === 3 && f.rows === 5), `${dir}: grade 3x5`);
+    // mesmos eixos/linhas/flip do player jogável
+    assert.deepEqual(
+      frames.map((f) => [f.col, f.row, !!f.flipX]),
+      PLAYER_WALK_FRAMES[dir].map((f) => [f.col, f.row, !!f.flipX]),
+      `${dir}: eixos iguais aos do player jogável`,
+    );
+    assert.deepEqual(mannequin.directions?.[dir], frames[1]);
+  }
+  assert.deepEqual(mannequin.anchor, getAsset('player.base-sem-nada')?.anchor);
+  assert.ok(getAsset('player.base'), 'camada camisa/calça registrada');
 });
 
 test('IDs estáveis esperados existem', () => {

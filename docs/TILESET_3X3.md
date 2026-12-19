@@ -25,12 +25,14 @@ célula 96×80 e borrava ao ampliar no jogo.
 
 ## Onde está aplicado
 
-- Pipeline: `scripts/process-grande-assets.py` (constante `PLAYER`,
-  `--only player8dir`, `--preview-dir` para exportar preview/transparente).
-- Manifesto: `src/game/catalog/assets.ts` (`PLAYER_WALK_FRAMES` 3×8,
-  parado = frame 1).
-- Testes: `src/game/catalog/assets.test.ts` (grade 3×8, 3 frames) e
-  `src/game/Autotile.test.ts` (centro/bordas/cantos).
+- Player base atual (docs/CAMADAS.md): arte gerada do zero, 5 direções
+  numa imagem só, tilesets 1x3 por direção, sheet web `playerbase`
+  3×5 célula 448 (`scripts/build-player-base-sheet.py`), oeste por flip.
+  A base sem nada/manequim segue o mesmo molde (`basemanequim`).
+- Manifesto: `src/game/catalog/assets.ts` (`PLAYER_WALK_FRAMES` 3×5 +
+  flip, parado = frame do meio).
+- Testes: `src/game/catalog/assets.test.ts`, `src/game/PlayerLayers.test.ts`
+  e `src/game/Autotile.test.ts` (centro/bordas/cantos).
 
 ## Para os próximos tilesets
 

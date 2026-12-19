@@ -7,12 +7,12 @@ import {
   npcAsset,
   onCatalogSheetLoaded,
   playerAsset,
-  playerWalkFrames,
   scaleOf,
   spriteCanvasFor,
   spriteCanvasForRef,
 } from './CatalogSprites';
-import { walkFrameIndex, type Direction8 } from './Direction8';
+import type { Direction8 } from './Direction8';
+import { isLayerEnabled, playerBaseFrameRef } from './PlayerLayers';
 import {
   handItemTransform,
   handNeedsMirror,
@@ -96,6 +96,7 @@ function drawHandItemLayer(
     attackProgress: number;
   },
   zOrderWanted: 'front' | 'back',
+  socketProfile: 'base' | 'catalog' = 'catalog',
 ): void {
   if (itemId === 'none') return;
   const entry = heldItemAsset(itemId);
@@ -168,10 +169,11 @@ export interface CompositeChibiParams {
 }
 
 /**
- * Compõe o personagem em camadas: item de mão (atrás) -> capa do
- * equipamento -> corpo capa-vermelha do catálogo (8 lados / frames de
- * caminhada / 8 superiores) -> armadura (equipamento) -> item de mão
- * (frente). Vale p/ player local e remote players (weaponId da presença).
+ * Compõe o personagem em camadas (docs/CAMADAS.md, PlayerLayers.ts):
+ * capa (desligada) -> item de mão atrás -> BASE (player base aprovado,
+ * 8 direções 1x3, oeste por flip) -> armadura (desligada) -> item de
+ * mão na frente sincronizado com a mão. Vale p/ player local e remote
+ * players (weaponId da presença).
  */
 export function compositeLayeredChibi(
   ctx: CanvasRenderingContext2D,
@@ -206,13 +208,12 @@ export function compositeLayeredChibi(
   const entry = playerAsset();
   let bodyCanvas: HTMLCanvasElement | null = null;
   if (entry) {
-    const frames = !topDown && isMoving ? playerWalkFrames(direction) : null;
-    if (frames) {
-      bodyCanvas = spriteCanvasForRef(
-        frames[walkFrameIndex(params.gaitPhase, frames.length)],
-      );
-    }
-    if (!bodyCanvas) bodyCanvas = spriteCanvasFor(entry, direction, topDown);
+    // Camada base 1x3: andando passo/meio/passo/meio, parado = meio.
+    bodyCanvas = topDown
+      ? spriteCanvasFor(entry, direction, topDown)
+      : spriteCanvasForRef(
+          playerBaseFrameRef(direction, params.animState, params.gaitPhase),
+        );
   }
   const anchor = entry ? anchorOf(entry) : { x: 0.5, y: 0.95 };
   const bodySize = 456 * (entry ? scaleOf(entry) : 1);
@@ -241,6 +242,10 @@ export function compositeLayeredChibi(
     if (!topDown) ctx.rotate(spec.leanRad * mirror);
     ctx.scale(params.scaleX * spec.stretchX, params.scaleY * spec.stretchY);
 
+    // Capa (equipamento): camada própria atrás da base — desligada até
+    // existir a arte em camadas nos mesmos eixos (PlayerLayers).
+    void isLayerEnabled('cape');
+
     // Item de mão atrás do corpo (costas/diagonal de costas).
     drawHandItemLayer(
       ctx,
@@ -249,9 +254,10 @@ export function compositeLayeredChibi(
       topDown,
       anim,
       'back',
+      'base',
     );
 
-    // Corpo: player.capa-vermelha do manifesto.
+    // Camada base: player.base do manifesto (camisa/calça simples).
     if (bodyCanvas) {
       ctx.save();
       if (hairFilter !== 'none' && !topDown) ctx.filter = hairFilter;
@@ -267,11 +273,10 @@ export function compositeLayeredChibi(
       drawPlaceholderBody(ctx, bodySize);
     }
 
-    // Armadura equipada: o sprite base já veste armadura escura + capa
-    // vermelha. A camada separada de placas (torso com abertura no
-    // pescoço) cobria o corpo e deixava a cabeça descolada — removida
-    // do render neste estágio; o dado armorId continua salvo e o visual
-    // de equipamento volta depois, um item por vez, bem encaixado.
+    // Armadura (equipamento): camada própria sobre a base, nos mesmos
+    // eixos/animação — desligada nesta fase (player só com a base); o
+    // dado armorId continua salvo p/ ligar depois sem refazer nada.
+    void isLayerEnabled('armor');
     void hasArmor;
     void plateBounce;
 
@@ -283,6 +288,7 @@ export function compositeLayeredChibi(
       topDown,
       anim,
       'front',
+      'base',
     );
     ctx.restore();
   };

@@ -157,23 +157,60 @@ const CENTER: [number, number] = [0.5, 0.5];  // centro sobre a posição
 const DIRECTIONS: Direction8[] = ['S', 'SE', 'E', 'NE', 'N', 'NW', 'W', 'SW'];
 
 /**
- * Player capa vermelha — padrão 3x3 de tilesets (docs/TILESET_3X3.md):
- * 8 direções (linhas) x 3 frames (colunas: passo esquerdo / parado /
- * passo direito), célula 96x80 (resolução normal).
+ * Player jogável = base sem nada (manequim aprovado pelo Otávio,
+ * "coloque ele no lugar do player"). Arte gerada do zero com as 5
+ * direções numa imagem só p/ ser o mesmo personagem; docs/CAMADAS.md.
+ * Sheet `basemanequim`: 3 colunas
+ * (passo / meio-parado / passo) x 5 linhas desenhadas
+ * (S frente, SE diagonal-frente, E lado, NE diagonal-costas, N costas),
+ * célula 448. SW/W/NW não têm linha própria: são o flip horizontal de
+ * SE/E/NE (economia pedida pelo Otávio), resolvido aqui no manifesto.
  */
-export const PLAYER_WALK_FRAMES: Record<Direction8, SpriteRef[]> =
-  Object.fromEntries(
-    DIRECTIONS.map((dir, row) => [
-      dir,
-      Array.from({ length: 3 }, (_, col) => ({
-        sheet: 'player8dir', cols: 3, rows: 8, col, row,
-      })),
-    ]),
-  ) as Record<Direction8, SpriteRef[]>;
+const PLAYER_BASE_ROWS: Partial<Record<Direction8, number>> = {
+  S: 0, SE: 1, E: 2, NE: 3, N: 4,
+};
+const PLAYER_BASE_MIRROR: Partial<Record<Direction8, Direction8>> = {
+  SW: 'SE', W: 'E', NW: 'NE',
+};
 
-/** Parado = frame do meio (coluna 1) do padrão 3x3. */
+function walkFramesForSheet(sheet: string): Record<Direction8, SpriteRef[]> {
+  return Object.fromEntries(
+    DIRECTIONS.map((dir) => {
+      const source = PLAYER_BASE_MIRROR[dir] ?? dir;
+      const row = PLAYER_BASE_ROWS[source] ?? 0;
+      const flipX = source !== dir;
+      return [
+        dir,
+        Array.from({ length: 3 }, (_, col) => ({
+          sheet, cols: 3, rows: 5, col, row, ...(flipX ? { flipX } : {}),
+        })),
+      ];
+    }),
+  ) as Record<Direction8, SpriteRef[]>;
+}
+
+export const PLAYER_WALK_FRAMES: Record<Direction8, SpriteRef[]> =
+  walkFramesForSheet('basemanequim');
+
+/** Camisa/calça aprovados: camada de roupa registrada p/ depois. */
+export const PLAYER_CLOTHED_WALK_FRAMES: Record<Direction8, SpriteRef[]> =
+  walkFramesForSheet('playerbase');
+
+/**
+ * Base sem nada (manequim careca sem olhos/boca/cabelo): é O player
+ * jogável atual e a base oficial do criador em camadas. Olhos, boca,
+ * cabelo, cor de pele e roupas entram depois como camadas separadas.
+ */
+export const BASE_MANNEQUIN_WALK_FRAMES: Record<Direction8, SpriteRef[]> =
+  walkFramesForSheet('basemanequim');
+
+/** Parado = frame do meio (coluna 1) do padrão 1x3. */
 const playerDirections = Object.fromEntries(
   DIRECTIONS.map((dir) => [dir, PLAYER_WALK_FRAMES[dir][1]]),
+) as Record<Direction8, SpriteRef>;
+const mannequinDirections = playerDirections;
+const clothedDirections = Object.fromEntries(
+  DIRECTIONS.map((dir) => [dir, PLAYER_CLOTHED_WALK_FRAMES[dir][1]]),
 ) as Record<Direction8, SpriteRef>;
 
 export const ASSET_CATALOG: readonly AssetEntry[] = [
@@ -287,18 +324,36 @@ export const ASSET_CATALOG: readonly AssetEntry[] = [
     ['equipment.escudo-robotico', 'equipment', 'robotico', 'Escudo robótico', 0.9, CENTER],
   ]),
   // ------------------------------------------------------------- player ---
+  // Camada base jogável (objeto próprio): armadura, capa e item de mão
+  // são camadas separadas sincronizadas nestes mesmos eixos/animação
+  // (docs/CAMADAS.md). Nesta fase o player aparece só com a base.
   {
-    id: 'player.capa-vermelha',
+    id: 'player.base-sem-nada',
     kind: 'player',
     group: 'neutro',
     element: 'neutro',
-    label: 'Personagem de capa vermelha',
+    label: 'Base sem nada (manequim jogável, criador em camadas)',
     sprite: PLAYER_WALK_FRAMES.S[1],
     directions: playerDirections,
     topDown: PLAYER_WALK_FRAMES.S[1],
     topDownDirections: playerDirections,
-    scale: 0.9,
-    anchor: [0.5, 0.95],
+    scale: 1,
+    anchor: [0.5, 0.949],
+  },
+  // Camisa/calça aprovados: camada de roupa registrada p/ vestir a base
+  // depois (sheet preguiçosa, fora do bundle principal).
+  {
+    id: 'player.base',
+    kind: 'player',
+    group: 'neutro',
+    element: 'neutro',
+    label: 'Camada de roupa (camisa e calça de pano)',
+    sprite: PLAYER_CLOTHED_WALK_FRAMES.S[1],
+    directions: clothedDirections,
+    topDown: PLAYER_CLOTHED_WALK_FRAMES.S[1],
+    topDownDirections: clothedDirections,
+    scale: 1,
+    anchor: [0.5, 0.949],
   },
 ];
 

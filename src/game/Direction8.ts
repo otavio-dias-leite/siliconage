@@ -108,3 +108,16 @@ export function walkFrameIndex(gaitPhase: number, frameCount: number): number {
   const norm = ((gaitPhase % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
   return Math.floor((norm / (Math.PI * 2)) * frameCount) % frameCount;
 }
+
+/**
+ * Padrão 1x3 do Otávio (passo / meio / passo): o ciclo passa pelo meio
+ * na ida e na volta — 0 -> 1 -> 2 -> 1 — sem pular de um passo direto
+ * para o outro. Parado/idle usa sempre o frame do meio (1).
+ */
+export const WALK3_CYCLE: readonly number[] = [0, 1, 2, 1];
+
+export function walkFrame3Index(gaitPhase: number): number {
+  const norm = ((gaitPhase % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2);
+  const quarter = Math.floor((norm / (Math.PI * 2)) * WALK3_CYCLE.length);
+  return WALK3_CYCLE[quarter % WALK3_CYCLE.length];
+}

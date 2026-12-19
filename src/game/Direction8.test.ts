@@ -8,6 +8,7 @@ import {
   mirrorDirection8,
   topDownYawForDirection8,
   vectorForDirection8,
+  walkFrame3Index,
   walkFrameIndex,
 } from './Direction8';
 
@@ -77,4 +78,13 @@ test('frame de caminhada cicla pela fase da passada', () => {
   assert.equal(walkFrameIndex(2 * Math.PI, 4), 0);
   assert.equal(walkFrameIndex(1.23, 1), 0);
   assert.equal(walkFrameIndex(1.23, 0), 0);
+});
+
+test('ciclo 1x3 passo/meio/passo/meio sem pular o meio', () => {
+  assert.equal(walkFrame3Index(0), 0);
+  assert.equal(walkFrame3Index(Math.PI / 2), 1);
+  assert.equal(walkFrame3Index(Math.PI), 2);
+  assert.equal(walkFrame3Index((3 * Math.PI) / 2), 1);
+  assert.equal(walkFrame3Index(2 * Math.PI), 0);
+  assert.equal(walkFrame3Index(-Math.PI / 2), 1);
 });
