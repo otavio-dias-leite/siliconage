@@ -30,7 +30,7 @@ export const CHIBI_3D_GLB_URL = '';
 export interface WalkPose {
   legL: number; legR: number; kneeL: number; kneeR: number;
   armL: number; armR: number; elbowL: number; elbowR: number;
-  bob: number; hipsYaw: number; chestYaw: number; lean: number;
+  bob: number; hipsYaw: number; chestYaw: number; lean: number; roll: number; headTilt: number;
 }
 
 /**
@@ -55,6 +55,8 @@ export function walkPose(phase: number): WalkPose {
     hipsYaw: 0.09 * s,
     chestYaw: -0.07 * s,
     lean: 0.08,
+    roll: 0.055 * s,
+    headTilt: -0.045 * s,
   };
 }
 
@@ -94,12 +96,10 @@ export function makeAvatarFaceTexture(): THREE.CanvasTexture {
     c.moveTo(fx - 190, 120);
     for (let i = 0; i <= 8; i++) c.lineTo(fx - 190 + i * 47.5, 175 + (i % 2 ? 42 : 0));
     c.lineTo(fx + 190, 110); c.closePath(); c.fill();
-    // Boné: copa preta + aba vermelha para frente.
-    c.fillStyle = '#101014';
-    c.beginPath(); c.ellipse(fx, 118, 205, 105, 0, Math.PI, 0); c.fill();
-    c.fillStyle = '#c42333';
-    c.beginPath(); c.ellipse(fx, 128, 225, 34, 0, 0, Math.PI); c.fill();
-    c.fillRect(fx - 225, 112, 450, 16);
+    // Brilho do cabelo (o boné é mesh 3D por cima).
+    c.strokeStyle = 'rgba(255,255,255,0.20)'; c.lineWidth = 14; c.lineCap = 'round';
+    c.beginPath(); c.arc(fx - 40, 92, 120, Math.PI * 1.05, Math.PI * 1.55); c.stroke();
+    c.beginPath(); c.arc(fx + 90, 78, 80, Math.PI * 1.1, Math.PI * 1.5); c.stroke();
     // Sobrancelhas.
     c.strokeStyle = '#191919'; c.lineWidth = 11; c.lineCap = 'round';
     c.beginPath(); c.moveTo(fx - 118, 248); c.quadraticCurveTo(fx - 72, 234, fx - 28, 246); c.stroke();
@@ -107,21 +107,13 @@ export function makeAvatarFaceTexture(): THREE.CanvasTexture {
     // Olhos.
     for (const s of [-1, 1]) {
       c.fillStyle = '#ffffff';
-      c.beginPath(); c.ellipse(fx + 74 * s, 282, 34, 40, 0, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.ellipse(fx + 74 * s, 284, 40, 48, 0, 0, Math.PI * 2); c.fill();
       c.fillStyle = '#2a1a12';
-      c.beginPath(); c.ellipse(fx + 74 * s, 288, 17, 24, 0, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.ellipse(fx + 74 * s, 290, 21, 30, 0, 0, Math.PI * 2); c.fill();
       c.fillStyle = '#ffffff';
-      c.beginPath(); c.arc(fx + 68 * s, 278, 6, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(fx + 66 * s, 276, 8, 0, Math.PI * 2); c.fill();
+      c.beginPath(); c.arc(fx + 82 * s, 298, 4.5, 0, Math.PI * 2); c.fill();
     }
-    // Óculos pretos.
-    c.strokeStyle = '#101014'; c.lineWidth = 13;
-    for (const s of [-1, 1]) {
-      c.beginPath();
-      c.roundRect(fx + 74 * s - 56, 238, 112, 92, 26); c.stroke();
-    }
-    c.beginPath(); c.moveTo(fx - 18, 268); c.lineTo(fx + 18, 268); c.stroke();
-    c.beginPath(); c.moveTo(fx - 130, 262); c.lineTo(fx - 205, 248); c.stroke();
-    c.beginPath(); c.moveTo(fx + 130, 262); c.lineTo(fx + 205, 248); c.stroke();
     // Nariz, boca sorrindo, bochechas.
     c.strokeStyle = '#c98d64'; c.lineWidth = 8;
     c.beginPath(); c.moveTo(fx, 318); c.quadraticCurveTo(fx + 10, 338, fx, 346); c.stroke();
@@ -177,24 +169,27 @@ interface Limb {
   end: THREE.Group;    // mão / tornozelo
 }
 
-function buildArm(side: 1 | -1, skin: THREE.Material, shirt: THREE.Material): Limb {
+function buildArm(side: 1 | -1, skin: THREE.Material, shirt: THREE.Material, cuff: THREE.Material): Limb {
   const root = new THREE.Group();
   root.position.set(0.34 * side, 0.22, 0);
-  const upper = part(new THREE.CapsuleGeometry(0.115, 0.18, 4, 10), shirt, 0.05 * side, -0.16, 0); // manga da camisa
+  const upper = part(new THREE.CapsuleGeometry(0.13, 0.15, 5, 12), shirt, 0.05 * side, -0.15, 0); // manga fofa da camisa
   root.add(upper);
+  const cuffMesh = part(new THREE.TorusGeometry(0.105, 0.035, 8, 16), cuff, 0.07 * side, -0.32, 0);
+  cuffMesh.rotation.x = Math.PI / 2;
+  root.add(cuffMesh);
   const mid = new THREE.Group();
   mid.position.set(0.07 * side, -0.34, 0);
-  mid.add(part(new THREE.CapsuleGeometry(0.09, 0.16, 4, 10), skin, 0, -0.14, 0));
+  mid.add(part(new THREE.CapsuleGeometry(0.088, 0.14, 5, 12), skin, 0, -0.13, 0));
   const end = new THREE.Group();
   end.position.set(0, -0.3, 0);
-  end.add(part(new THREE.SphereGeometry(0.11, 12, 10), skin, 0, -0.05, 0.01, 0.9, 1.05, 0.95));
+  end.add(part(new THREE.SphereGeometry(0.115, 14, 12), skin, 0, -0.05, 0.01, 0.92, 1.05, 0.98)); // mãozinha redonda
   mid.add(end);
   root.add(mid);
   root.rotation.z = 0.16 * side;
   return { root, mid, end };
 }
 
-function buildLeg(side: 1 | -1, pants: THREE.Material, shoe: THREE.Material): Limb {
+function buildLeg(side: 1 | -1, pants: THREE.Material, shoe: THREE.Material, sole: THREE.Material, accent: THREE.Material): Limb {
   const root = new THREE.Group();
   root.position.set(0.16 * side, -0.05, 0);
   // Calça simples cobrindo a perna inteira.
@@ -204,8 +199,12 @@ function buildLeg(side: 1 | -1, pants: THREE.Material, shoe: THREE.Material): Li
   mid.add(part(new THREE.CapsuleGeometry(0.105, 0.14, 4, 10), pants, 0, -0.13, 0));
   const end = new THREE.Group();
   end.position.set(0, -0.3, 0);
-  // Tênis simples apontando para frente (+Z).
-  end.add(part(new THREE.SphereGeometry(0.115, 12, 10), shoe, 0, -0.045, 0.07, 0.88, 0.55, 1.55));
+  // Tênis chibi: corpo, sola branca, biqueira e faixa vermelha.
+  end.add(part(new THREE.SphereGeometry(0.12, 14, 12), shoe, 0, -0.035, 0.07, 0.92, 0.58, 1.6));
+  end.add(part(new THREE.SphereGeometry(0.12, 14, 10), sole, 0, -0.085, 0.075, 0.98, 0.3, 1.68));
+  end.add(part(new THREE.SphereGeometry(0.085, 12, 10), sole, 0, -0.045, 0.2, 0.95, 0.55, 0.8));
+  const stripe = part(new THREE.TorusGeometry(0.105, 0.022, 8, 18), accent, 0, -0.035, 0.1, 0.92, 0.62, 1);
+  end.add(stripe);
   mid.add(end);
   root.add(mid);
   return { root, mid, end };
@@ -234,15 +233,21 @@ export function createChibi3DActor(
   const face = smoothMat({ map: faceTex, roughness: 0.6 });
   const shirt = smoothMat({ map: shirtTex, roughness: 0.9 });
   const pants = smoothMat({ map: pantsTex, roughness: 0.9 });
-  const shoe = smoothMat({ color: 0x22242a, roughness: 0.7 });
-  const materials = [skin, face, shirt, pants, shoe];
+  const shoe = smoothMat({ color: 0x22242a, roughness: 0.55 });
+  const hair = smoothMat({ color: 0x1b1b20, roughness: 0.5 });
+  const capBlack = smoothMat({ color: 0x101014, roughness: 0.65 });
+  const capRed = smoothMat({ color: 0xc42333, roughness: 0.6 });
+  const glasses = smoothMat({ color: 0x0c0c10, roughness: 0.35 });
+  const white = smoothMat({ color: 0xf7f3ea, roughness: 0.7 });
+  const blush = smoothMat({ color: 0xe88a72, roughness: 0.9, transparent: true, opacity: 0.55 });
+  const materials = [skin, face, shirt, pants, shoe, hair, capBlack, capRed, glasses, white, blush];
   const textures = [faceTex, shirtTex, pantsTex];
 
   // Rig: root -> hips -> spine -> chest -> neck -> head; membros nos pivôs.
   const root = new THREE.Group();
   group.add(root);
   const hips = new THREE.Group();
-  hips.position.y = 0.72;
+  hips.position.y = 0.68;
   root.add(hips);
   hips.add(part(new THREE.SphereGeometry(0.3, 16, 12), pants, 0, -0.02, 0, 1.05, 0.78, 0.88));
 
@@ -253,8 +258,16 @@ export function createChibi3DActor(
   chest.position.y = 0.16;
   spine.add(chest);
   // Torso com camisa simples: barriga redondinha chibi.
-  chest.add(part(new THREE.SphereGeometry(0.34, 18, 14), shirt, 0, 0.1, 0, 1.0, 1.12, 0.86));
-  chest.add(part(new THREE.SphereGeometry(0.3, 16, 12), shirt, 0, -0.16, 0.02, 0.95, 0.8, 0.82));
+  chest.add(part(new THREE.SphereGeometry(0.33, 20, 16), shirt, 0, 0.08, 0, 1.02, 1.05, 0.88));
+  chest.add(part(new THREE.SphereGeometry(0.29, 18, 14), shirt, 0, -0.17, 0.02, 0.96, 0.78, 0.84));
+  // Gola, botões e cinto: detalhes da roupa simples.
+  const collar = part(new THREE.TorusGeometry(0.17, 0.045, 8, 20), capRed, 0, 0.38, 0.02);
+  collar.rotation.x = Math.PI / 2 - 0.25;
+  chest.add(collar);
+  for (const by of [0.24, 0.1, -0.04]) chest.add(part(new THREE.SphereGeometry(0.032, 10, 8), capBlack, 0, by, 0.3));
+  const belt = part(new THREE.CylinderGeometry(0.31, 0.32, 0.09, 20), capBlack, 0, -0.34, 0, 1, 1, 0.86);
+  chest.add(belt);
+  chest.add(part(new THREE.BoxGeometry(0.11, 0.07, 0.03), white, 0, -0.34, 0.28));
 
   const neck = new THREE.Group();
   neck.position.y = 0.42;
@@ -263,16 +276,55 @@ export function createChibi3DActor(
   const head = new THREE.Group();
   head.position.y = 0.14;
   neck.add(head);
-  // Cabeça enorme SD low poly lisa, com textura de avatar.
-  head.add(part(new THREE.SphereGeometry(0.62, 24, 18), face, 0, 0.42, 0, 0.96, 1.02, 0.94));
-  head.add(part(new THREE.SphereGeometry(0.13, 10, 8), skin, -0.58, 0.36, 0, 0.45, 0.8, 0.6));
-  head.add(part(new THREE.SphereGeometry(0.13, 10, 8), skin, 0.58, 0.36, 0, 0.45, 0.8, 0.6));
+  // Cabeça enorme SD (quase metade do corpo), low poly lisa, textura de avatar.
+  head.add(part(new THREE.SphereGeometry(0.68, 28, 22), face, 0, 0.46, 0, 0.97, 1.0, 0.94));
+  head.add(part(new THREE.SphereGeometry(0.14, 12, 10), skin, -0.64, 0.4, 0, 0.42, 0.78, 0.58));
+  head.add(part(new THREE.SphereGeometry(0.14, 12, 10), skin, 0.64, 0.4, 0, 0.42, 0.78, 0.58));
+  // Bochechas e narizinho em relevo fofo.
+  head.add(part(new THREE.SphereGeometry(0.13, 12, 10), blush, -0.4, 0.24, 0.52, 1, 0.62, 0.42));
+  head.add(part(new THREE.SphereGeometry(0.13, 12, 10), blush, 0.4, 0.24, 0.52, 1, 0.62, 0.42));
+  head.add(part(new THREE.SphereGeometry(0.055, 10, 8), skin, 0, 0.34, 0.64, 0.9, 0.75, 0.7));
+  // Cabelo preto com volume: mechas lisas no topo, laterais e nuca.
+  const tuft = (x: number, y: number, z: number, sx: number, sy: number, sz: number, rz = 0, rx = 0) => {
+    const m = part(new THREE.SphereGeometry(0.3, 16, 12), hair, x, y, z, sx, sy, sz);
+    m.rotation.set(rx, 0, rz);
+    head.add(m);
+  };
+  tuft(0, 1.02, -0.08, 1.85, 0.72, 1.7);
+  tuft(-0.42, 0.92, 0.18, 1.05, 0.85, 1.15, 0.5);
+  tuft(0.42, 0.92, 0.18, 1.05, 0.85, 1.15, -0.5);
+  tuft(-0.58, 0.62, -0.12, 0.62, 1.25, 1.15, 0.18);
+  tuft(0.58, 0.62, -0.12, 0.62, 1.25, 1.15, -0.18);
+  tuft(0, 0.66, -0.5, 1.75, 1.3, 0.72);
+  tuft(-0.28, 0.9, 0.42, 0.85, 0.62, 0.8, 0.45, 0.3);
+  tuft(0.05, 0.94, 0.46, 0.9, 0.66, 0.8, -0.1, 0.3);
+  tuft(0.36, 0.88, 0.4, 0.8, 0.6, 0.78, -0.5, 0.3);
+  // Boné 3D: copa preta, aba vermelha para frente, botão no topo.
+  const capDome = part(new THREE.SphereGeometry(0.62, 24, 14, 0, Math.PI * 2, 0, Math.PI * 0.52), capBlack, 0, 0.78, -0.04, 1.02, 0.82, 0.98);
+  capDome.rotation.x = -0.1;
+  head.add(capDome);
+  const brim = part(new THREE.CylinderGeometry(0.42, 0.46, 0.045, 24), capRed, 0, 0.86, 0.62, 1.15, 1, 0.95);
+  brim.rotation.x = 0.16;
+  head.add(brim);
+  head.add(part(new THREE.SphereGeometry(0.07, 12, 10), capRed, 0, 1.3, -0.1, 1, 0.6, 1));
+  // Óculos 3D: aros, ponte e hastes.
+  for (const sgn of [-1, 1]) {
+    const ring = part(new THREE.TorusGeometry(0.185, 0.032, 10, 28), glasses, 0.25 * sgn, 0.44, 0.6, 1, 1.12, 1);
+    head.add(ring);
+    const temple = part(new THREE.CylinderGeometry(0.028, 0.028, 0.62, 8), glasses, 0.56 * sgn, 0.52, 0.3);
+    temple.rotation.x = Math.PI / 2;
+    temple.rotation.z = 0.12 * sgn;
+    head.add(temple);
+  }
+  const bridge = part(new THREE.CylinderGeometry(0.03, 0.03, 0.16, 8), glasses, 0, 0.5, 0.62);
+  bridge.rotation.z = Math.PI / 2;
+  head.add(bridge);
 
-  const armL = buildArm(-1, skin, shirt);
-  const armR = buildArm(1, skin, shirt);
+  const armL = buildArm(-1, skin, shirt, capRed);
+  const armR = buildArm(1, skin, shirt, capRed);
   chest.add(armL.root, armR.root);
-  const legL = buildLeg(-1, pants, shoe);
-  const legR = buildLeg(1, pants, shoe);
+  const legL = buildLeg(-1, pants, shoe, white, capRed);
+  const legR = buildLeg(1, pants, shoe, white, capRed);
   hips.add(legL.root, legR.root);
 
   // Placa de nome (billboard pela câmera, como antes).
@@ -393,12 +445,12 @@ export function createChibi3DActor(
       dampJoint(armL.mid, elbowLX, 0, 0, rate, dt);
       dampJoint(armR.mid, elbowRX, 0, 0, rate, dt);
 
-      hips.position.y = damp(hips.position.y, 0.72 + bob, 18, dt);
-      dampJoint(hips, 0, pose.hipsYaw * blend, Math.sin(player.gaitPhase) * 0.035 * blend, rate, dt);
+      hips.position.y = damp(hips.position.y, 0.68 + bob, 18, dt);
+      dampJoint(hips, 0, pose.hipsYaw * blend, pose.roll * blend, rate, dt);
       dampJoint(spine, lean * 0.55, pose.chestYaw * blend, 0, rate, dt);
       dampJoint(chest, lean * 0.45, 0, 0, rate, dt);
       chest.scale.setScalar(1 + breathe * (1 - blend));
-      dampJoint(head, -lean * 0.5, -pose.chestYaw * blend * 0.6, 0, rate, dt);
+      dampJoint(head, -lean * 0.5, -pose.chestYaw * blend * 0.6, pose.headTilt * blend + Math.sin(t * 1.3) * 0.02 * (1 - blend), rate, dt);
 
       const flash = opts?.flash ? 0x661111 : 0x000000;
       for (const m of materials) m.emissive.setHex(flash);
@@ -414,7 +466,7 @@ export function createChibi3DActor(
         const dist = Math.hypot(camPos.x - player.x, camPos.z - player.z);
         plateScale = damp(plateScale, Math.min(1.05, Math.max(0.55, dist / 10.5)), 10, dt);
         nameMesh.visible = nameVisibleWanted;
-        nameMesh.position.set(0, lift + 2.78 - fallT * 1.6, 0);
+        nameMesh.position.set(0, lift + 2.95 - fallT * 1.6, 0);
         nameMesh.rotation.set(0, yawToCamera, 0);
         nameMesh.scale.setScalar(plateScale);
       }

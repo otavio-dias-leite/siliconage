@@ -431,6 +431,10 @@ export class SiliconAgeEngine {
     this.keyLight.shadow.normalBias = 0.025;
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
+    // Rim light suave: contorno luminoso no personagem chibi 3D.
+    const rimLight = new THREE.DirectionalLight(0xbfe0ff, 0.85);
+    rimLight.position.set(-18, 14, -22);
+    this.scene.add(rimLight);
 
     void loadSharedLayeredAtlas();
 
