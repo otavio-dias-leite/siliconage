@@ -34,14 +34,11 @@ export function SchoolPicker({ value, onChange }: {
 
   return (
     <div className="space-y-5">
-      <p className="text-sm font-extrabold uppercase tracking-wider text-red-300">
-        Alpha 1.0 · Você nasce infantil, na escola
-      </p>
 
       {/* 1 · Escola — cards grandes com arte */}
       <section aria-label="Escolha sua escola">
         <span className="sa-section-label text-sm text-stone-100 mb-3">
-          1 · Escolha sua escola no mapa
+          Escola
         </span>
         <div className="grid grid-cols-1 min-[520px]:grid-cols-3 gap-3">
           {SCHOOLS.map((s) => (
@@ -62,7 +59,6 @@ export function SchoolPicker({ value, onChange }: {
                 />
               </span>
               <span className="mt-3 block text-base font-extrabold text-white leading-tight">{s.name}</span>
-              <span className="mt-1 block text-xs leading-snug text-stone-300">{s.description}</span>
               {value.school === s.id && (
                 <span className="mt-2 inline-block rounded-full bg-red-700 px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-white">
                   Escolhida
@@ -76,7 +72,7 @@ export function SchoolPicker({ value, onChange }: {
       {/* 2 · Faculdade */}
       <section aria-label="Faculdade">
         <span className="sa-section-label text-sm text-stone-100 mb-3">
-          2 · Faculdade — {school.name}
+          Faculdade
         </span>
         <div className="grid grid-cols-1 min-[520px]:grid-cols-2 gap-3">
           {school.faculties.map((f) => (
@@ -89,9 +85,6 @@ export function SchoolPicker({ value, onChange }: {
               className="sa-card cursor-pointer rounded-2xl px-4 py-3.5 text-left"
             >
               <span className="block text-base font-extrabold text-white">{f.name}</span>
-              <span className="mt-0.5 block text-xs text-stone-300">
-                {f.specializations.map((x) => x.name).join(' · ')}
-              </span>
             </button>
           ))}
         </div>
@@ -100,7 +93,7 @@ export function SchoolPicker({ value, onChange }: {
       {/* 3 · Especialização */}
       <section aria-label="Especialização">
         <span className="sa-section-label text-sm text-stone-100 mb-3">
-          3 · Especialização — {faculty.name}
+          Especialização
         </span>
         <div className="grid grid-cols-1 min-[520px]:grid-cols-2 gap-3">
           {faculty.specializations.map((s) => (
@@ -113,28 +106,15 @@ export function SchoolPicker({ value, onChange }: {
               className="sa-card cursor-pointer rounded-2xl px-4 py-3.5 text-left"
             >
               <span className="block text-base font-extrabold text-white">{s.name}</span>
-              <span className="mt-0.5 block text-xs leading-snug text-stone-300">
-                Começa com: {[...s.starterItems, ...s.starterEquipment].join(', ')}
-              </span>
             </button>
           ))}
         </div>
-        <p className="mt-3 flex flex-wrap items-center gap-2 text-sm text-stone-200">
-          <span>
-            Itens iniciais de <strong className="text-white">{spec.name}</strong>:
-          </span>
-          {[...spec.starterItems, ...spec.starterEquipment].map((item) => (
-            <span key={item} className="sa-chip bg-red-950/80 text-xs text-red-100">
-              {item}
-            </span>
-          ))}
-        </p>
       </section>
 
       {/* 4 · Aparência: cor da pele, amostras grandes */}
       <section aria-label="Cor da pele">
         <span className="sa-section-label text-sm text-stone-100 mb-3">
-          4 · Cor da pele
+          Cor da pele
         </span>
         <div className="flex flex-wrap gap-3">
           {SKIN_TONES.map((tone) => (

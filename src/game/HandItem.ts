@@ -1,4 +1,8 @@
-import { isMirroredDirection8, type Direction8 } from './Direction8';
+import {
+  isMirroredDirection8,
+  mirrorDirection8,
+  type Direction8,
+} from './Direction8';
 import { computeHandSocket } from './TilesetSlicer';
 import type { ChibiAnimState, HeldItemId } from './types';
 
@@ -81,7 +85,21 @@ export interface HandItemTransformInput {
    * a mão direita aparece do outro lado, então x/rotação espelham aqui.
    */
   mirroredHand?: boolean;
+  /**
+   * 'base' = mão do player base novo (braço mais longo, mão na altura do
+   * quadril); 'catalog' = socket original dos NPCs do catálogo.
+   */
+  socketProfile?: 'base' | 'catalog';
 }
+
+/** Deslocamento da mão do player base em relação ao socket do catálogo. */
+const BASE_HAND_OFFSET: Partial<Record<Direction8, { x: number; y: number }>> = {
+  S: { x: 30, y: -56 },
+  SE: { x: 32, y: -54 },
+  E: { x: 8, y: -56 },
+  NE: { x: 28, y: -54 },
+  N: { x: 30, y: -56 },
+};
 
 export interface HandItemTransform {
   /** Posição da mão no espaço do composite (px, origem nos pés). */
@@ -114,12 +132,16 @@ export function handItemTransform(
     input.attackProgress,
   );
   const mirror = input.mirroredHand ? -1 : 1;
+  const offset =
+    input.socketProfile === 'base'
+      ? (BASE_HAND_OFFSET[mirrorDirection8(input.direction)] ?? { x: 0, y: 0 })
+      : { x: 0, y: 0 };
   const rot =
     mirror *
     (socket.rot + (input.baseRotOffset ?? 0) + (input.gripAngle ?? 0));
   return {
-    x: mirror * socket.x,
-    y: socket.y,
+    x: mirror * (socket.x + offset.x),
+    y: socket.y + offset.y,
     rot,
     scale: input.drawScale * socket.scale,
     zOrder: socket.zOrder,
