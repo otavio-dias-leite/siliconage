@@ -848,6 +848,7 @@ export class SiliconAgeEngine {
   public loadCharacterIntoWorld(slot: CharacterSlotData, spawnInVehicle: boolean) {
     this.audio.unlock();
     this.characterName = slot.name || 'Viajante';
+    this.localActor.setNameTag(this.characterName);
     this.level = Math.max(1, slot.level || 1);
     this.xp = Math.max(0, slot.xp || 0);
     this.slimesDefeated = Math.max(0, slot.slimesDefeated || 0);
@@ -1814,6 +1815,15 @@ export class SiliconAgeEngine {
       if (moveDist > 0.05) {
         entry.state.gaitPhase = (entry.state.gaitPhase + moveDist * 1.4) % (Math.PI * 2);
       }
+      // Separação visual: ninguém fica dentro do outro no spawn.
+      const sepDx = entry.state.x - this.player.x;
+      const sepDz = entry.state.z - this.player.z;
+      const sepDist = Math.hypot(sepDx, sepDz);
+      if (sameLocation && sepDist < 1.15) {
+        const ang = sepDist > 0.01 ? Math.atan2(sepDx, sepDz) : entry.state.facingAngle + Math.PI;
+        entry.state.x = this.player.x + Math.sin(ang) * 1.15;
+        entry.state.z = this.player.z + Math.cos(ang) * 1.15;
+      }
       const dir = resolveSpriteDirection(entry.state.facingAngle, this.cameraYaw);
       const gy = groundHeightAt(entry.state.x, entry.state.z, entry.location);
       entry.actor.update(entry.state, dir, this.camera, gy, entry.appearance, sameLocation, { topDown: this.cameraMode === 'topdown' });
@@ -1905,6 +1915,10 @@ export class SiliconAgeEngine {
       }
 
       if (this.phase !== 'playing') {
+        // Menu/seleção: sem nameplate fantasma nem atores remotos vazando
+        // atrás da UI; só o player de fundo do título, sem placa.
+        this.localActor.setNameTagVisible(false);
+        for (const entry of this.remoteActors.values()) entry.actor.group.visible = false;
         this.player.animTime += dt;
         this.player.facingAngle = 0;
         this.player.animState = 'idle';
@@ -2359,6 +2373,7 @@ export class SiliconAgeEngine {
         this.keyLight.position.set(this.player.x + 20, this.player.y + 30, this.player.z + 18);
         this.keyLight.target.position.set(this.player.x, this.player.y, this.player.z);
 
+        this.localActor.setNameTagVisible(this.cameraMode !== 'first');
         this.lastDirection = resolveSpriteDirection(this.player.facingAngle, this.cameraYaw);
         const topDown = this.cameraMode === 'topdown';
         this.localActor.update(

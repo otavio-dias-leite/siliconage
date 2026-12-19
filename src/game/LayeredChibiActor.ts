@@ -358,6 +358,7 @@ export interface LayeredChibiActor {
     opts?: { topDown?: boolean; fallT?: number; flash?: boolean },
   ) => void;
   setNameTag: (name: string) => void;
+  setNameTagVisible: (visible: boolean) => void;
   dispose: () => void;
 }
 
@@ -466,6 +467,7 @@ export function createLayeredChibiActor(
   return {
     group,
     setNameTag,
+    setNameTagVisible: (visible: boolean) => { if (nameMesh) nameMesh.visible = visible; },
     update: (player, direction, camera, groundY, appearance, visible, opts) => {
       group.visible = visible;
       if (!visible) return;

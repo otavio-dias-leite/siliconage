@@ -434,12 +434,18 @@ export default async function handler(req, res) {
           return fail(res, 403, 'Entre no mundo com este personagem para usar o chat.', 'not_in_world');
         }
         const previous = (await listAll('sa:chat')).map((raw) => parse(raw)).filter(Boolean);
+        // Idempotente: o cliente gera o id (echo otimista); reenvio do
+        // mesmo id devolve a mensagem existente sem duplicar.
+        const clientId = typeof body.clientMessageId === 'string'
+          && /^[A-Za-z0-9_-]{8,80}$/.test(body.clientMessageId) ? body.clientMessageId : null;
+        const already = clientId ? previous.find((m) => m.id === clientId) : null;
+        if (already) return res.json({ ok: true, message: already, snapshot: await snapshot(now) });
         const lastMine = [...previous].reverse().find((m) => m.characterId === characterId);
         if (lastMine && now - Number(lastMine.createdAtMs || 0) < CHAT_COOLDOWN_MS) {
           return fail(res, 429, 'Aguarde um instante antes de enviar outra mensagem.', 'chat_cooldown');
         }
         const message = {
-          id: `msg_${now.toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+          id: clientId || `msg_${now.toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
           uid: user.uid,
           characterId,
           characterName: str(body.characterName || presence.characterName, 24, 'Viajante'),

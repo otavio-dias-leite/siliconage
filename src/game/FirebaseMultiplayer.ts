@@ -618,7 +618,7 @@ export function subscribeWorldActionEvents(onEvents: (events: WorldActionEvent[]
  */
 export async function publishWorldChatMessage(
   uid: string,
-  input: { characterId: string; characterName: string; scope: WorldChatScope; region: RegionId; text: string },
+  input: { characterId: string; characterName: string; scope: WorldChatScope; region: RegionId; text: string; clientMessageId?: string },
 ): Promise<void> {
   if (!auth.currentUser || auth.currentUser.uid !== uid) {
     throw new Error('A sessão mudou. Entre novamente no mundo.');
@@ -635,6 +635,7 @@ export async function publishWorldChatMessage(
     scope: input.scope,
     region: input.region,
     text: validation.text,
+    clientMessageId: input.clientMessageId,
   });
   if (result.snapshot) dispatchSnapshot(result.snapshot);
 }

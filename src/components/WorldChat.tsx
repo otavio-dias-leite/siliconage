@@ -8,6 +8,8 @@ import {
   CHAT_MAX_TEXT_LENGTH,
   canSendChat,
   filterChatMessages,
+  mergeChatMessages,
+  sanitizeChatText,
   type WorldChatMessage,
   type WorldChatScope,
 } from '../game/WorldChat';
@@ -56,7 +58,9 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
     }
     return subscribeWorldChat(
       (next) => {
-        setMessages(next);
+        // Snapshot pode vir de outra instância serverless com histórico
+        // divergente: mesclar por id, nunca apagar o que já foi visto.
+        setMessages((prev) => mergeChatMessages(prev, next));
         setError(null);
       },
       (err) => setError(err.message),
@@ -77,7 +81,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
   // Keep the newest message in view.
   useEffect(() => {
     const el = listRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
+    if (el) requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
   }, [visible.length, open, scope]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -88,6 +92,23 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
       setError('Aguarde um instante antes de enviar outra mensagem.');
       return;
     }
+    const text = sanitizeChatText(draft);
+    if (!text) return;
+    const clientMessageId = `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    // Echo otimista: a mensagem aparece na hora e fica até o servidor
+    // confirmar o mesmo id (mescla por id, sem duplicar nem sumir).
+    setMessages((prev) => mergeChatMessages(prev, [{
+      id: clientMessageId,
+      uid: uid!,
+      characterId: characterId!,
+      characterName,
+      scope,
+      region,
+      text,
+      createdAtMs: Date.now(),
+      pending: true,
+    }]));
+    setDraft('');
     setSending(true);
     setError(null);
     try {
@@ -96,11 +117,13 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
         characterName,
         scope,
         region,
-        text: draft,
+        text,
+        clientMessageId,
       });
       lastSentAtRef.current = Date.now();
-      setDraft('');
     } catch (err) {
+      setMessages((prev) => prev.filter((m) => m.id !== clientMessageId));
+      setDraft((d) => d || text);
       setError(err instanceof Error ? err.message : 'Não foi possível enviar a mensagem.');
     } finally {
       setSending(false);
@@ -173,10 +196,10 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
       <div
         ref={listRef}
         data-testid="world-chat-messages"
-        className="sa-scroll mt-2 h-24 overflow-y-auto rounded-xl bg-stone-950/80 border border-stone-800 p-2 space-y-1"
+        className="sa-scroll mt-2 max-h-36 overflow-y-auto rounded-xl bg-stone-950/80 border border-stone-800 p-2 space-y-1"
       >
         {visible.length === 0 ? (
-          <div className="flex h-full flex-col items-center justify-center gap-1.5 text-center">
+          <div className="flex flex-col items-center justify-center gap-1 py-2 text-center">
             <MessageSquare className="w-5 h-5 text-stone-600" aria-hidden="true" />
             <p className="text-[11px] font-semibold text-stone-400">
               {canChat
@@ -200,7 +223,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
                   {mine ? ' (você)' : ''}
                 </span>
                 <span className="text-stone-400">: </span>
-                <span className="text-stone-100">{m.text}</span>
+                <span className={m.pending ? 'text-stone-400 italic' : 'text-stone-100'}>{m.text}{m.pending ? ' …' : ''}</span>
               </p>
             );
           })
@@ -223,7 +246,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
             // Typing needs the cursor back from pointer-lock mouse mode.
             if (document.pointerLockElement) document.exitPointerLock();
           }}
-          disabled={!canChat || sending}
+          disabled={!canChat}
           maxLength={CHAT_MAX_TEXT_LENGTH}
           placeholder={canChat ? 'Mensagem… (Enter envia)' : 'Chat só no modo online'}
           aria-label="Mensagem do chat"
