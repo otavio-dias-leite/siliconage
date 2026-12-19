@@ -27,12 +27,10 @@ Sheets (`sprite.sheet` no catálogo = nome do módulo em
 | `props` | 5×4 | 160×160 | árvores, cogumelos, cristais, baús, barril, lanterna, tocha, caixa, ponte, tronco, fogueira, pedra rúnica (tudo kind `decoration`) |
 | `decorations` | 4×3 | 192×192 | bancada de bar, banco, mesa, bigorna, forja, prateleira, cama, cerca, pedra, caneca, frasco, escada (mobiliário desenhado 2D + cerca/escada recortadas; ver `docs/DECORACAO-GRUPOS.md`) |
 | `ground` | 4×3 | 192×160 | grama, terra, pedra, praça, areia, magma, água, ponte, planalto, floresta, madeira, metal |
-| `basefirered` | 8×8 | 256×256 | **player jogável**: base sem nada/manequim (careca, sem olhos/boca/cabelo, docs/CAMADAS.md): 8 direções (S/SE/E/NE/N/NW/W/SW) x 8 frames, vista top-down 3/4 estilo FireRed |
-| `basemanequim` | 3×5 | 448×448 | base sem nada antiga (preguiçosa, fora do bundle): linhas S/SE/E/NE/N, colunas passo/meio/passo; SW/W/NW por flip |
-| `playerbase` | 3×5 | 448×448 | camisa/calça aprovados como camada de roupa futura; mesmo layout/eixos, carregamento preguiçoso |
+| `player8dir` | 8×8 | 96×80 | capa vermelha: linhas = direções S, SE, E, NE, N, NW, W, SW; colunas = 8 frames de caminhada |
 
-Total: 82 entradas no catálogo (ground 12, establishment 8, decoration 30,
-npc 6, creature 5, vehicle 4, hand-item 9, equipment 6, player 2).
+Total: 81 entradas no catálogo (ground 12, establishment 8, decoration 30,
+npc 6, creature 5, vehicle 4, hand-item 9, equipment 6, player 1).
 Sheets somam ~1,25 MB de `.ts` (meta: ≤ ~2,2 MB).
 
 ## Decoração × vivo e grupos (correção do Otávio)
@@ -115,7 +113,7 @@ Ground, establishment, prop e tree já são vista superior/isométrica:
 top-down dedicada** nas referências: `topDown` (e `topDownDirections` do
 player) apontam o mesmo sprite, e o render gira/espelha no modo top-down
 até existir arte própria. O player tem 8 direções reais
-(`directions` + `PLAYER_WALK_FRAMES` com 3 frames por direção, padrão 3x3); os demais
+(`directions` + `PLAYER_WALK_FRAMES` com 8 frames por direção); os demais
 seres têm uma vista só — o render pode espelhar (`flipX`) como fallback.
 
 ## Ressalvas conhecidas

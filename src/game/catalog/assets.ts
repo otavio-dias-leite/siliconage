@@ -156,79 +156,19 @@ const CENTER: [number, number] = [0.5, 0.5];  // centro sobre a posição
 
 const DIRECTIONS: Direction8[] = ['S', 'SE', 'E', 'NE', 'N', 'NW', 'W', 'SW'];
 
-/**
- * Player jogável = base sem nada (manequim aprovado pelo Otávio).
- * Sheet `basehorizonte`: 8 direções x 8 frames de caminhada numa imagem
- * só (vista de horizonte), célula 256, eixos
- * sincronizados por scripts/build-base-firered-sheet.py.
- * Linhas: S baixo / SE baixo-direita / E direita / NE cima-direita /
- * N cima / NW cima-esquerda / W esquerda / SW baixo-esquerda.
- * A sheet antiga `basemanequim` (3x5) continua registrada p/ depois.
- */
-const PLAYER_BASE_ROWS: Partial<Record<Direction8, number>> = {
-  S: 0, SE: 1, E: 2, NE: 3, N: 4,
-};
-const PLAYER_BASE_MIRROR: Partial<Record<Direction8, Direction8>> = {
-  SW: 'SE', W: 'E', NW: 'NE',
-};
-
-const PLAYER_FIRERED_ROWS: Record<Direction8, number> = {
-  S: 0, SE: 1, E: 2, NE: 3, N: 4, NW: 5, W: 6, SW: 7,
-};
-
-/** Frame parado mais neutro de cada direção (pés juntos) na folha 8x8. */
-export const PLAYER_IDLE_COL: Record<Direction8, number> = {
-  S: 2, SE: 0, E: 0, NE: 0, N: 2, NW: 4, W: 0, SW: 5,
-};
-
-function walkFramesForSheet(sheet: string): Record<Direction8, SpriteRef[]> {
-  return Object.fromEntries(
-    DIRECTIONS.map((dir) => {
-      const source = PLAYER_BASE_MIRROR[dir] ?? dir;
-      const row = PLAYER_BASE_ROWS[source] ?? 0;
-      const flipX = source !== dir;
-      return [
-        dir,
-        Array.from({ length: 3 }, (_, col) => ({
-          sheet, cols: 3, rows: 5, col, row, ...(flipX ? { flipX } : {}),
-        })),
-      ];
-    }),
-  ) as Record<Direction8, SpriteRef[]>;
-}
-
+/** Player capa vermelha: 8 direções (linhas) x 8 frames de caminhada. */
 export const PLAYER_WALK_FRAMES: Record<Direction8, SpriteRef[]> =
   Object.fromEntries(
-    DIRECTIONS.map((dir) => [
+    DIRECTIONS.map((dir, row) => [
       dir,
       Array.from({ length: 8 }, (_, col) => ({
-        sheet: 'basehorizonte', cols: 8, rows: 8, col, row: PLAYER_FIRERED_ROWS[dir],
+        sheet: 'player8dir', cols: 8, rows: 8, col, row,
       })),
     ]),
   ) as Record<Direction8, SpriteRef[]>;
 
-/** Parado = frame neutro da direção (pés juntos). */
-export const PLAYER_IDLE_FRAMES: Record<Direction8, SpriteRef> =
-  Object.fromEntries(
-    DIRECTIONS.map((dir) => [dir, PLAYER_WALK_FRAMES[dir][PLAYER_IDLE_COL[dir]]]),
-  ) as Record<Direction8, SpriteRef>;
-
-/** Camisa/calça aprovados: camada de roupa registrada p/ depois. */
-export const PLAYER_CLOTHED_WALK_FRAMES: Record<Direction8, SpriteRef[]> =
-  walkFramesForSheet('playerbase');
-
-/**
- * Base sem nada (manequim careca sem olhos/boca/cabelo): é O player
- * jogável atual e a base oficial do criador em camadas. Olhos, boca,
- * cabelo, cor de pele e roupas entram depois como camadas separadas.
- */
-export const BASE_MANNEQUIN_WALK_FRAMES: Record<Direction8, SpriteRef[]> =
-  PLAYER_WALK_FRAMES;
-
-const playerDirections = PLAYER_IDLE_FRAMES;
-const mannequinDirections = playerDirections;
-const clothedDirections = Object.fromEntries(
-  DIRECTIONS.map((dir) => [dir, PLAYER_CLOTHED_WALK_FRAMES[dir][1]]),
+const playerDirections = Object.fromEntries(
+  DIRECTIONS.map((dir) => [dir, PLAYER_WALK_FRAMES[dir][0]]),
 ) as Record<Direction8, SpriteRef>;
 
 export const ASSET_CATALOG: readonly AssetEntry[] = [
@@ -342,36 +282,18 @@ export const ASSET_CATALOG: readonly AssetEntry[] = [
     ['equipment.escudo-robotico', 'equipment', 'robotico', 'Escudo robótico', 0.9, CENTER],
   ]),
   // ------------------------------------------------------------- player ---
-  // Camada base jogável (objeto próprio): armadura, capa e item de mão
-  // são camadas separadas sincronizadas nestes mesmos eixos/animação
-  // (docs/CAMADAS.md). Nesta fase o player aparece só com a base.
   {
-    id: 'player.base-sem-nada',
+    id: 'player.capa-vermelha',
     kind: 'player',
     group: 'neutro',
     element: 'neutro',
-    label: 'Base sem nada (manequim jogável, criador em camadas)',
-    sprite: PLAYER_IDLE_FRAMES.S,
+    label: 'Personagem de capa vermelha',
+    sprite: PLAYER_WALK_FRAMES.S[0],
     directions: playerDirections,
-    topDown: PLAYER_IDLE_FRAMES.S,
+    topDown: PLAYER_WALK_FRAMES.S[0],
     topDownDirections: playerDirections,
-    scale: 1,
-    anchor: [0.5, 0.949],
-  },
-  // Camisa/calça aprovados: camada de roupa registrada p/ vestir a base
-  // depois (sheet preguiçosa, fora do bundle principal).
-  {
-    id: 'player.base',
-    kind: 'player',
-    group: 'neutro',
-    element: 'neutro',
-    label: 'Camada de roupa (camisa e calça de pano)',
-    sprite: PLAYER_CLOTHED_WALK_FRAMES.S[1],
-    directions: clothedDirections,
-    topDown: PLAYER_CLOTHED_WALK_FRAMES.S[1],
-    topDownDirections: clothedDirections,
-    scale: 1,
-    anchor: [0.5, 0.949],
+    scale: 0.9,
+    anchor: [0.5, 0.95],
   },
 ];
 
