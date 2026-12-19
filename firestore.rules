@@ -478,7 +478,7 @@ service cloud.firestore {
         && existing().uid == request.auth.uid
         && (
           existing().sessionId == incoming().sessionId
-          || existing().updatedAt < request.time - duration.value(20, 's')
+          || existing().updatedAt < request.time - duration.value(5, 's')
         )
         && incoming().updatedAt == request.time
         && incoming().diff(existing()).affectedKeys().hasOnly([
