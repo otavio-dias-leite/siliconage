@@ -1,0 +1,106 @@
+/**
+ * Pure multiplayer lease logic, shared by the Firebase layer and unit tests.
+ *
+ * Three identities are kept separate on purpose:
+ * - `uid`: the account that owns the character;
+ * - `characterId`: the character's permanent, globally unique identity
+ *   (never the display name and never `uid + slotIndex`);
+ * - `sessionId`: one browser tab/session. The same account may play
+ *   different characters in different tabs, but two sessions may never
+ *   control the same character at the same time.
+ */
+
+/** A lease that has not been renewed for this long may be taken over. */
+export const PRESENCE_LEASE_EXPIRY_MS = 5_000;
+
+const CHARACTER_ID_PATTERN = /^[a-zA-Z0-9_-]{8,128}$/;
+
+export function isValidCharacterId(value: unknown): value is string {
+  return typeof value === 'string' && CHARACTER_ID_PATTERN.test(value);
+}
+
+/** Creates a new permanent character identity. */
+export function createCharacterId(): string {
+  if (typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+    return crypto.randomUUID();
+  }
+  return `char_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 14)}`;
+}
+
+/**
+ * Returns the character's existing permanent id, or mints one for legacy
+ * saves created before `characterId` existed. Callers must persist the
+ * returned id back to the character document so it stays stable.
+ */
+export function resolveCharacterId(existing: unknown): string {
+  return isValidCharacterId(existing) ? existing : createCharacterId();
+}
+
+export interface PresenceLease {
+  uid: string;
+  characterId: string;
+  sessionId: string;
+  /** Server timestamp (ms) of the last renewal. */
+  updatedAtMs: number;
+}
+
+/**
+ * Whether `incoming` may write the presence document currently held by
+ * `existing` (or create it when `existing` is null).
+ *
+ * Renewal is allowed only for the exact same uid + characterId + sessionId.
+ * A different session (even from the same account) may take over only after
+ * the lease has expired. This mirrors the Firestore rules, which enforce the
+ * same check with server time; the client check exists so the logic is
+ * testable and so obvious conflicts fail fast with a clear message.
+ */
+export function canWritePresenceLease(
+  existing: PresenceLease | null,
+  incoming: { uid: string; characterId: string; sessionId: string },
+  nowMs: number,
+): boolean {
+  if (!existing) return true;
+  if (existing.characterId !== incoming.characterId) return false;
+  if (existing.uid === incoming.uid && existing.sessionId === incoming.sessionId) {
+    return true;
+  }
+  return existing.updatedAtMs < nowMs - PRESENCE_LEASE_EXPIRY_MS;
+}
+
+/**
+ * Only the session that currently owns the lease may delete it, so a stale
+ * tab closing late can never remove a newer session's reservation.
+ */
+export function canDeletePresenceLease(
+  existing: PresenceLease | null,
+  sessionId: string,
+): boolean {
+  return Boolean(existing) && existing!.sessionId === sessionId;
+}
+
+/**
+ * Monotonic save ordering: a save may be applied only if it is newer than
+ * every save already issued for that character, so a slow older write can
+ * never overwrite fresher progress.
+ */
+export function shouldApplySave(lastIssuedSeq: number, incomingSeq: number): boolean {
+  return incomingSeq > lastIssuedSeq;
+}
+
+/**
+ * Races a promise against a deadline. Entering the world must never hang
+ * silently on a stalled presence claim: the caller surfaces the timeout as
+ * a visible, retryable error instead of a dead button.
+ */
+export function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(message)), ms);
+    promise.then(
+      (value) => { clearTimeout(timer); resolve(value); },
+      (error) => { clearTimeout(timer); reject(error); },
+    );
+  });
+}
+
+/** How long entering the world may wait for the presence lease claim. */
+export const PRESENCE_CLAIM_TIMEOUT_MS = 10_000;

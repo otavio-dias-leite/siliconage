@@ -32,6 +32,7 @@ import {
   subscribeWorldSlimes,
 } from './game/FirebaseMultiplayer';
 import { subscribeWorldConfig } from './game/AdminWorldConfig';
+import { PRESENCE_CLAIM_TIMEOUT_MS, resolveCharacterId, withTimeout } from './game/MultiplayerLease';
 import { subscribeFirebasePersonas, type FirebasePersonaPreset } from './game/FirebasePersonas';
 import { REGIONS } from './game/WorldRegions';
 import type {
@@ -54,7 +55,10 @@ function loadLocalSlots(): Array<CharacterSlotData | null> {
     const raw = localStorage.getItem(LOCAL_SLOTS_KEY);
     if (!raw) return [null, null, null, null];
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length === 4) return parsed;
+    if (Array.isArray(parsed) && parsed.length === 4) {
+      return parsed.map((slot: CharacterSlotData | null) =>
+        slot ? { ...slot, characterId: resolveCharacterId(slot.characterId) } : null);
+    }
   } catch {
     // Ignore storage read errors
   }
@@ -144,6 +148,9 @@ export default function App() {
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [activeSlot, setActiveSlot] = useState<CharacterSlotData | null>(null);
   const [firebasePersonas, setFirebasePersonas] = useState<FirebasePersonaPreset[]>([]);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [enteringWorld, setEnteringWorld] = useState(false);
+  const [entryError, setEntryError] = useState<string | null>(null);
 
   const userRef = useRef<User | null>(null);
   const guestRef = useRef(false);
@@ -163,11 +170,50 @@ export default function App() {
     engineRef.current?.setPhase(next);
   }, []);
 
+  const reportSaveError = useCallback((error: unknown) => {
+    console.error('Could not save character progress:', error);
+    setSaveError('Não foi possível salvar seu progresso. Verifique a conexão; o jogo tentará novamente no próximo salvamento.');
+  }, []);
+
+  /**
+   * Claims the character's multiplayer lease before entering the world.
+   * Never hangs silently: the button shows a loading state, a stalled claim
+   * times out, and failures surface as a visible, retryable error.
+   */
+  const claimPresenceOrReport = useCallback(async (
+    uid: string,
+    slot: CharacterSlotData,
+    location: 'overworld',
+  ): Promise<boolean> => {
+    setEnteringWorld(true);
+    setEntryError(null);
+    try {
+      await withTimeout(
+        publishWorldPresence(uid, resolveCharacterId(slot.characterId), {
+          characterName: slot.name, region: slot.region, location,
+          x: slot.posX, y: slot.posY, z: slot.posZ, facingAngle: 0, animState: 'idle',
+          armorId: slot.armorId, weaponId: slot.weaponId,
+          hairTone: slot.hairTone, eyeTone: slot.eyeTone,
+        }),
+        PRESENCE_CLAIM_TIMEOUT_MS,
+        'A conexão com o mundo demorou demais. Verifique sua internet e tente entrar novamente.',
+      );
+      return true;
+    } catch (error) {
+      console.error('Could not claim character presence:', error);
+      setEntryError(error instanceof Error ? error.message : 'Não foi possível conectar este personagem. Tente novamente.');
+      return false;
+    } finally {
+      setEnteringWorld(false);
+    }
+  }, []);
+
   const persistProgress = useCallback((snapshot: CharacterLiveSnapshot) => {
     const slot = activeSlotRef.current;
     if (!slot) return;
     const updated: CharacterSlotData = {
       ...slot,
+      characterId: resolveCharacterId(slot.characterId),
       region: snapshot.region,
       level: snapshot.level,
       xp: snapshot.xp,
@@ -185,32 +231,24 @@ export default function App() {
     setSlots(nextSlots);
 
     if (userRef.current && !guestRef.current) {
-      void saveCharacterSlot(userRef.current.uid, updated, false).catch(() => {});
-      void publishWorldPresence(userRef.current.uid, slot.slotIndex, {
-        characterName: snapshot.characterName,
-        region: snapshot.region,
-        location: snapshot.location,
-        x: snapshot.posX,
-        y: snapshot.posY,
-        z: snapshot.posZ,
-        facingAngle: snapshot.facingAngle,
-        animState: snapshot.animState,
-        armorId: snapshot.appearance.armorId,
-        weaponId: snapshot.appearance.weaponId,
-        hairTone: snapshot.appearance.hairTone,
-        eyeTone: snapshot.appearance.eyeTone,
-      }).catch(() => {});
+      // Presence is renewed by the single interval publisher below (1.1s,
+      // well under the 5s lease expiry); publishing here too caused
+      // concurrent lease writes that hid real conflicts.
+      void saveCharacterSlot(userRef.current.uid, updated, false)
+        .then(() => setSaveError(null))
+        .catch(reportSaveError);
     } else {
       saveLocalSlots(nextSlots);
     }
-  }, []);
+  }, [reportSaveError]);
 
   const handleSlimesChanged = useCallback((changedSlimes: WorldSlimeSyncState[]) => {
     const fbUser = userRef.current;
     if (!fbUser || guestRef.current) return;
     const charName = activeSlotRef.current?.name || 'Viajante';
     for (const s of changedSlimes) {
-      void publishWorldSlimeState(fbUser.uid, charName, s).catch(() => {});
+      void publishWorldSlimeState(fbUser.uid, charName, s)
+        .catch((error) => console.error('Could not publish slime state:', error));
     }
   }, []);
 
@@ -219,7 +257,8 @@ export default function App() {
     if (!fbUser || guestRef.current) return;
     const charName = activeSlotRef.current?.name || 'Viajante';
     if (impact.nextGlobal) {
-      void publishWorldGlobalState(fbUser.uid, charName, impact.nextGlobal).catch(() => {});
+      void publishWorldGlobalState(fbUser.uid, charName, impact.nextGlobal)
+        .catch((error) => console.error('Could not publish world state:', error));
     }
     void publishWorldActionEvent(fbUser.uid, {
       actorName: charName,
@@ -230,7 +269,7 @@ export default function App() {
       z: impact.z,
       message: impact.message,
       accentHex: impact.accentHex,
-    }).catch(() => {});
+    }).catch((error) => console.error('Could not publish world event:', error));
   }, []);
 
   // Mount Three.js WebGL Engine ONCE!
@@ -258,6 +297,7 @@ export default function App() {
       const demoSlot: CharacterSlotData = {
         slotIndex: 0,
         ownerId: 'guest',
+        characterId: resolveCharacterId(undefined),
         name: 'Kaelen',
         hairTone: 'obsidian',
         eyeTone: 'crimson',
@@ -360,7 +400,7 @@ export default function App() {
       const slot = activeSlotRef.current;
       if (!slot) return;
       const snap = engineRef.current.getCurrentCharacterSnapshot();
-      void publishWorldPresence(user.uid, slot.slotIndex, {
+      void publishWorldPresence(user.uid, resolveCharacterId(slot.characterId), {
         characterName: snap.characterName,
         region: snap.region,
         location: snap.location,
@@ -375,7 +415,7 @@ export default function App() {
         eyeTone: snap.appearance.eyeTone,
       }).catch((error) => {
         const message = error instanceof Error ? error.message : String(error);
-        if (message.includes('já está conectado')) {
+        if (message.includes('já está em uso em outra sessão')) {
           if (!presenceConflictRef.current) {
             presenceConflictRef.current = true;
             window.alert('Esta sessão perdeu a posse do personagem. O personagem já está ativo em outra sessão; você voltou à seleção.');
@@ -389,9 +429,12 @@ export default function App() {
 
     const onBeforeUnload = () => {
       const slot = activeSlotRef.current;
-      if (slot) void clearWorldPresence(user.uid, slot.slotIndex);
+      if (slot?.characterId) void clearWorldPresence(user.uid, slot.characterId);
     };
+    // pagehide is the reliable mobile/modern signal; beforeunload is kept as
+    // a fallback. If neither completes, the 5s lease expiry frees the character.
     window.addEventListener('beforeunload', onBeforeUnload);
+    window.addEventListener('pagehide', onBeforeUnload);
 
     return () => {
       unsubPresence();
@@ -400,8 +443,9 @@ export default function App() {
       unsubEvents();
       clearInterval(interval);
       window.removeEventListener('beforeunload', onBeforeUnload);
+      window.removeEventListener('pagehide', onBeforeUnload);
       const slot = activeSlotRef.current;
-      if (slot) void clearWorldPresence(user.uid, slot.slotIndex);
+      if (slot?.characterId) void clearWorldPresence(user.uid, slot.characterId);
     };
   }, [user, guestMode]);
 
@@ -416,7 +460,7 @@ export default function App() {
       z: slot.posZ,
       message: `${slot.name} entrou no mundo (${REGIONS[slot.region].name})!`,
       accentHex: '#38bdf8',
-    }).catch(() => {});
+    }).catch((error) => console.error('Could not publish join event:', error));
   };
 
   const handlePlayFromTitle = () => {
@@ -445,6 +489,7 @@ export default function App() {
     const newSlot: CharacterSlotData = {
       slotIndex,
       ownerId: user ? user.uid : 'guest',
+      characterId: resolveCharacterId(undefined),
       name,
       hairTone,
       eyeTone,
@@ -473,26 +518,18 @@ export default function App() {
     setPhase('worldmap');
   };
 
-  const handleContinueCharacter = async (slot: CharacterSlotData) => {
+  const handleContinueCharacter = async (rawSlot: CharacterSlotData) => {
+    const slot: CharacterSlotData = { ...rawSlot, characterId: resolveCharacterId(rawSlot.characterId) };
     const previousSlot = activeSlotRef.current;
     if (
       user && !guestMode && previousSlot &&
       previousSlot.slotIndex !== slot.slotIndex
     ) {
-      await clearWorldPresence(user.uid, previousSlot.slotIndex);
+      if (previousSlot.characterId) await clearWorldPresence(user.uid, previousSlot.characterId);
     }
+    if (enteringWorld) return;
     if (user && !guestMode) {
-      try {
-        await publishWorldPresence(user.uid, slot.slotIndex, {
-          characterName: slot.name, region: slot.region, location: 'overworld',
-          x: slot.posX, y: slot.posY, z: slot.posZ, facingAngle: 0, animState: 'idle',
-          armorId: slot.armorId, weaponId: slot.weaponId,
-          hairTone: slot.hairTone, eyeTone: slot.eyeTone,
-        });
-      } catch (error) {
-        window.alert(error instanceof Error ? error.message : 'Não foi possível conectar este personagem.');
-        return;
-      }
+      if (!(await claimPresenceOrReport(user.uid, slot, 'overworld'))) return;
     }
     presenceConflictRef.current = false;
     setActiveSlot(slot);
@@ -501,20 +538,21 @@ export default function App() {
   };
 
   const handleOpenMapForSlot = (slot: CharacterSlotData) => {
-    setActiveSlot(slot);
+    setActiveSlot({ ...slot, characterId: resolveCharacterId(slot.characterId) });
     setPhase('worldmap');
   };
 
   const handleDeleteSlot = async (slotIndex: number) => {
+    const target = slots[slotIndex];
     const nextSlots = [...slots];
     nextSlots[slotIndex] = null;
     setSlots(nextSlots);
     if (activeSlot?.slotIndex === slotIndex) {
-      if (user && !guestMode) void clearWorldPresence(user.uid, slotIndex);
       setActiveSlot(null);
     }
     if (user && !guestMode) {
-      await deleteCharacterSlot(user.uid, slotIndex);
+      // deleteCharacterSlot awaits this session's presence release first.
+      await deleteCharacterSlot(user.uid, slotIndex, target?.characterId);
     } else {
       saveLocalSlots(nextSlots);
     }
@@ -526,23 +564,15 @@ export default function App() {
     const reg = REGIONS[regionId];
     const updated: CharacterSlotData = {
       ...base,
+      characterId: resolveCharacterId(base.characterId),
       region: regionId,
       posX: reg.spawnX,
       posY: 0,
       posZ: reg.spawnZ,
     };
+    if (enteringWorld) return;
     if (user && !guestMode) {
-      try {
-        await publishWorldPresence(user.uid, updated.slotIndex, {
-          characterName: updated.name, region: updated.region, location: 'overworld',
-          x: updated.posX, y: updated.posY, z: updated.posZ, facingAngle: 0, animState: 'idle',
-          armorId: updated.armorId, weaponId: updated.weaponId,
-          hairTone: updated.hairTone, eyeTone: updated.eyeTone,
-        });
-      } catch (error) {
-        window.alert(error instanceof Error ? error.message : 'Não foi possível conectar este personagem.');
-        return;
-      }
+      if (!(await claimPresenceOrReport(user.uid, updated, 'overworld'))) return;
     }
     presenceConflictRef.current = false;
     setActiveSlot(updated);
@@ -551,7 +581,7 @@ export default function App() {
     setSlots(nextSlots);
 
     if (user && !guestMode) {
-      void saveCharacterSlot(user.uid, updated, false).catch(() => {});
+      void saveCharacterSlot(user.uid, updated, false).catch(reportSaveError);
     } else {
       saveLocalSlots(nextSlots);
     }
@@ -577,7 +607,7 @@ export default function App() {
   const handleLeavePersona = async (destination: 'characters' | 'title' = 'characters') => {
     const slot = activeSlotRef.current;
     if (user && slot && !guestMode) {
-      await clearWorldPresence(user.uid, slot.slotIndex);
+      if (slot.characterId) await clearWorldPresence(user.uid, slot.characterId);
     }
     setActiveSlot(null);
     setPhase(destination);
@@ -585,7 +615,7 @@ export default function App() {
 
   const handleSignOut = async () => {
     const slot = activeSlotRef.current;
-    if (user && slot) await clearWorldPresence(user.uid, slot.slotIndex);
+    if (user && slot?.characterId) await clearWorldPresence(user.uid, slot.characterId);
     if (user) await signOutAccount().catch(() => {});
     setUser(null);
     setGuestMode(false);
@@ -606,6 +636,22 @@ export default function App() {
   return (
     <div className="relative w-full h-full overflow-hidden">
       <div ref={mountRef} className="w-full h-full" />
+      {entryError && (
+        <div
+          role="alert"
+          className="fixed left-1/2 top-16 z-50 w-[min(92vw,34rem)] -translate-x-1/2 rounded bg-red-950/95 px-4 py-3 text-center text-xs font-bold text-red-100 shadow"
+        >
+          {entryError}
+        </div>
+      )}
+      {saveError && (
+        <div
+          role="alert"
+          className="fixed left-1/2 top-4 z-50 -translate-x-1/2 rounded bg-red-950/90 px-4 py-2 text-xs font-bold text-red-100 shadow"
+        >
+          {saveError}
+        </div>
+      )}
 
       {phase === 'title' && (
         <TitleScreen
@@ -633,6 +679,7 @@ export default function App() {
           accountLabel={accountLabel || 'Visitante'}
           isOnline={Boolean(user && !guestMode)}
           onBack={() => setPhase('title')}
+          enteringWorld={enteringWorld}
           onContinueCharacter={handleContinueCharacter}
           onCreateCharacter={handleCreateCharacter}
           onOpenWorldMapForSlot={handleOpenMapForSlot}
@@ -642,6 +689,7 @@ export default function App() {
 
       {phase === 'worldmap' && activeSlot && (
         <WorldMapScreen
+          enteringWorld={enteringWorld}
           characterName={activeSlot.name}
           currentRegion={activeSlot.region}
           onBack={() => { void handleLeavePersona('characters'); }}

@@ -33,6 +33,12 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
+import {
+  canDeletePresenceLease,
+  isValidCharacterId,
+  resolveCharacterId,
+  shouldApplySave,
+} from './MultiplayerLease';
 import type {
   BeaconColorId,
   CharacterSlotData,
@@ -211,9 +217,17 @@ export async function loadCharacterSlots(uid: string): Promise<Array<CharacterSl
       const d = docSnap.data();
       const idx = Number(d.slotIndex);
       if (idx >= 0 && idx < 4) {
+        const characterId = resolveCharacterId(d.characterId);
+        if (!isValidCharacterId(d.characterId)) {
+          // Legacy save: persist the minted permanent id so the character's
+          // multiplayer lease identity is stable across sessions/devices.
+          void updateDoc(docSnap.ref, { characterId, updatedAt: serverTimestamp() })
+            .catch((error) => console.warn('Could not backfill characterId:', error));
+        }
         slots[idx] = {
           slotIndex: idx,
           ownerId: String(d.ownerId),
+          characterId,
           name: String(d.name),
           hairTone: d.hairTone,
           eyeTone: d.eyeTone,
@@ -238,9 +252,39 @@ export async function loadCharacterSlots(uid: string): Promise<Array<CharacterSl
 /**
  * Creates or updates a character slot under `/users/{uid}/characters/slot_{idx}`.
  */
+const saveQueues = new Map<string, Promise<void>>();
+const lastSaveSeq = new Map<string, number>();
+let saveSeqCounter = 0;
+
+/**
+ * Creates or updates a character slot under `/users/{uid}/characters/slot_{idx}`.
+ *
+ * Saves for the same character are serialized and ordered by a monotonic
+ * sequence number, so a slow older write can never overwrite newer progress.
+ * Errors are propagated to the caller instead of being swallowed.
+ */
 export async function saveCharacterSlot(
   uid: string,
   slot: CharacterSlotData,
+  isNew: boolean,
+): Promise<void> {
+  const characterId = resolveCharacterId(slot.characterId);
+  const queueKey = `${uid}/${characterId}`;
+  const seq = ++saveSeqCounter;
+  const previous = saveQueues.get(queueKey) ?? Promise.resolve();
+  const run = previous.then(async () => {
+    if (!shouldApplySave(lastSaveSeq.get(queueKey) ?? 0, seq)) return;
+    lastSaveSeq.set(queueKey, seq);
+    await writeCharacterSlot(uid, { ...slot, characterId }, isNew);
+  });
+  // Keep the queue alive after a failure without hiding it from this caller.
+  saveQueues.set(queueKey, run.catch(() => undefined));
+  return run;
+}
+
+async function writeCharacterSlot(
+  uid: string,
+  slot: CharacterSlotData & { characterId: string },
   isNew: boolean,
 ): Promise<void> {
   const slotId = `slot_${slot.slotIndex}`;
@@ -251,50 +295,47 @@ export async function saveCharacterSlot(
   const clampedX = Math.max(-590, Math.min(2590, Number(slot.posX) || 0));
   const clampedY = Math.max(-90, Math.min(290, Number(slot.posY) || 0));
   const clampedZ = Math.max(-590, Math.min(590, Number(slot.posZ) || 0));
+  const fields = {
+    characterId: slot.characterId,
+    name: clampedName,
+    hairTone: slot.hairTone,
+    eyeTone: slot.eyeTone,
+    region: slot.region,
+    armorId: slot.armorId,
+    weaponId: slot.weaponId,
+    level: Math.max(1, Math.min(99, Math.round(slot.level))),
+    xp: Math.max(0, Math.min(9999999, Math.round(slot.xp))),
+    slimesDefeated: Math.max(0, Math.min(999999, Math.round(slot.slimesDefeated))),
+    posX: clampedX,
+    posY: clampedY,
+    posZ: clampedZ,
+    updatedAt: serverTimestamp(),
+  };
 
   try {
     if (isNew) {
       await setDoc(ref, {
         ownerId: uid,
         slotIndex: slot.slotIndex,
-        name: clampedName,
-        hairTone: slot.hairTone,
-        eyeTone: slot.eyeTone,
-        region: slot.region,
-        armorId: slot.armorId,
-        weaponId: slot.weaponId,
-        level: Math.max(1, Math.min(99, Math.round(slot.level))),
-        xp: Math.max(0, Math.min(9999999, Math.round(slot.xp))),
-        slimesDefeated: Math.max(0, Math.min(999999, Math.round(slot.slimesDefeated))),
-        posX: clampedX,
-        posY: clampedY,
-        posZ: clampedZ,
+        ...fields,
         createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
       });
     } else {
-      await updateDoc(ref, {
-        name: clampedName,
-        hairTone: slot.hairTone,
-        eyeTone: slot.eyeTone,
-        region: slot.region,
-        armorId: slot.armorId,
-        weaponId: slot.weaponId,
-        level: Math.max(1, Math.min(99, Math.round(slot.level))),
-        xp: Math.max(0, Math.min(9999999, Math.round(slot.xp))),
-        slimesDefeated: Math.max(0, Math.min(999999, Math.round(slot.slimesDefeated))),
-        posX: clampedX,
-        posY: clampedY,
-        posZ: clampedZ,
-        updatedAt: serverTimestamp(),
-      });
+      await updateDoc(ref, fields);
     }
   } catch (error) {
     handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
   }
 }
 
-export async function deleteCharacterSlot(uid: string, slotIndex: number): Promise<void> {
+export async function deleteCharacterSlot(
+  uid: string,
+  slotIndex: number,
+  characterId?: string,
+): Promise<void> {
+  // Release this session's multiplayer lease first so deleting an active
+  // character never leaves a dangling presence reservation behind.
+  if (characterId) await clearWorldPresence(uid, characterId);
   const slotId = `slot_${slotIndex}`;
   const path = `users/${uid}/characters/${slotId}`;
   try {
@@ -305,7 +346,13 @@ export async function deleteCharacterSlot(uid: string, slotIndex: number): Promi
 }
 
 /**
- * Publishes live player transform, interior location, animation & exact held item to `world_presence/{uid}`.
+ * Publishes live player transform, interior location, animation & exact held
+ * item to `world_presence/{characterId}`.
+ *
+ * The document id is the character's permanent `characterId` — not the
+ * account uid and not the slot index — so the same account can play different
+ * characters in different tabs, while the Firestore rules let only one
+ * `sessionId` renew a given character's lease (takeover after 5s expiry).
  */
 let cachedWorldSessionId: string | null = null;
 function getWorldSessionId(): string {
@@ -340,7 +387,7 @@ async function getWorldPresenceContext(): Promise<WorldPresenceContext> {
 
 export async function publishWorldPresence(
   uid: string,
-  slotIndex: number,
+  characterId: string,
   data: {
     characterName: string;
     region: RegionId;
@@ -358,12 +405,16 @@ export async function publishWorldPresence(
 ): Promise<void> {
   const presence = await getWorldPresenceContext();
   if (presence.uid !== uid) throw new Error('A sessão mudou. Entre novamente no mundo.');
-  const playerId = `${uid}_slot_${slotIndex}`;
-  const ref = doc(presence.firestore, 'world_presence', playerId);
+  if (!isValidCharacterId(characterId)) {
+    throw new Error('Personagem sem identidade multiplayer válida. Recarregue a seleção de personagens.');
+  }
+  const ref = doc(presence.firestore, 'world_presence', characterId);
   const sessionId = getWorldSessionId();
   const values = {
     uid,
-    playerId,
+    characterId,
+    // Kept equal to characterId for remote-avatar identity compatibility.
+    playerId: characterId,
     sessionId,
     characterName: data.characterName.trim().slice(0, 24) || 'Viajante',
     region: data.region,
@@ -397,15 +448,29 @@ export async function publishWorldPresence(
   }
 }
 
-export async function clearWorldPresence(uid: string, slotIndex: number): Promise<void> {
+export async function clearWorldPresence(uid: string, characterId: string): Promise<void> {
   try {
     const presence = await getWorldPresenceContext();
-    if (presence.uid !== uid) return;
-    const ref = doc(presence.firestore, 'world_presence', `${uid}_slot_${slotIndex}`);
+    if (presence.uid !== uid || !isValidCharacterId(characterId)) return;
+    const ref = doc(presence.firestore, 'world_presence', characterId);
     await runTransaction(presence.firestore, async (transaction) => {
       const current = await transaction.get(ref);
-      if (current.exists() && current.data().sessionId === getWorldSessionId()) {
-        transaction.delete(ref);
+      if (!current.exists()) return;
+      const d = current.data();
+      const ts = d.updatedAt as Timestamp | null;
+      // A stale tab must never delete a newer session's reservation.
+      if (canDeletePresenceLease(
+        {
+          uid: String(d.uid || ''),
+          characterId: String(d.characterId || characterId),
+          sessionId: String(d.sessionId || ''),
+          updatedAtMs: ts?.toMillis ? ts.toMillis() : 0,
+        },
+        getWorldSessionId(),
+      )) {
+        // Soft release: rules forbid deleting a characterId lease, and the
+        // next session of the owning account may claim it immediately.
+        transaction.update(ref, { active: false, updatedAt: serverTimestamp() });
       }
     });
   } catch (error) {
@@ -470,6 +535,7 @@ export function subscribeWorldPresence(
             remotes.push({
               uid: String(d.accountUid || d.uid),
               playerId: String(d.playerId || docSnap.id),
+              characterId: isValidCharacterId(d.characterId) ? d.characterId : undefined,
               characterName: String(d.characterName || 'Viajante'),
               region: (d.region as RegionId) || 'meadow',
               location: (d.location as LocationId) || 'overworld',

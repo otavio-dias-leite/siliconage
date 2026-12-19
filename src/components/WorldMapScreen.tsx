@@ -8,6 +8,7 @@ interface WorldMapScreenProps {
   characterName: string;
   currentRegion: RegionId;
   onBack: () => void;
+  enteringWorld?: boolean;
   onEmbarkRegion: (regionId: RegionId) => void;
 }
 
@@ -22,6 +23,7 @@ export function WorldMapScreen({
   characterName,
   currentRegion,
   onBack,
+  enteringWorld = false,
   onEmbarkRegion,
 }: WorldMapScreenProps) {
   const [selected, setSelected] = useState<RegionId>(currentRegion);
@@ -139,10 +141,11 @@ export function WorldMapScreen({
 
           <button
             type="button"
+            disabled={enteringWorld}
             onClick={() => onEmbarkRegion(activeRegion.id)}
-            className="ink-cta w-full sm:w-auto cursor-pointer px-6 py-3 rounded text-sm font-extrabold uppercase tracking-wider text-white shrink-0"
+            className="ink-cta w-full sm:w-auto cursor-pointer px-6 py-3 rounded text-sm font-extrabold uppercase tracking-wider text-white shrink-0 disabled:cursor-wait disabled:opacity-60"
           >
-            Embarcar em {activeRegion.transportName}
+            {enteringWorld ? 'Conectando ao mundo…' : `Embarcar em ${activeRegion.transportName}`}
           </button>
         </div>
       </div>

@@ -67,6 +67,8 @@ export interface CharacterAppearance {
 export interface CharacterSlotData {
   slotIndex: number;
   ownerId: string;
+  /** Permanent, globally unique character identity (multiplayer lease key). */
+  characterId?: string;
   name: string;
   hairTone: HairTone;
   eyeTone: EyeTone;
@@ -84,6 +86,7 @@ export interface CharacterSlotData {
 export interface RemotePlayerPresence extends CharacterAppearance {
   uid: string;
   playerId: string;
+  characterId?: string;
   characterName: string;
   region: RegionId;
   location: LocationId;

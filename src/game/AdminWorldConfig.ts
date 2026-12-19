@@ -22,8 +22,43 @@ export async function loadAdminWorldConfig(): Promise<Partial<AdminWorldConfig>>
   const snapshot = await getDoc(configRef);
   return snapshot.exists() ? (snapshot.data().config as Partial<AdminWorldConfig>) : {};
 }
+const MAX_CONFIG_BYTES = 900_000; // stay safely under Firestore's 1 MiB document limit
+
+/** Rejects a config that would corrupt the shared world before it is published. */
+export function validateAdminWorldConfig(config: AdminWorldConfig): void {
+  const checkEntries = (
+    label: string,
+    entries: Array<{ id: string; x: number; z: number }>,
+  ) => {
+    const seen = new Set<string>();
+    for (const entry of entries) {
+      if (!entry.id || seen.has(entry.id)) {
+        throw new Error(`Configuração inválida: id duplicado ou vazio em ${label} (${entry.id || 'sem id'}).`);
+      }
+      seen.add(entry.id);
+      if (!Number.isFinite(entry.x) || !Number.isFinite(entry.z)
+        || entry.x < -600 || entry.x > 2600 || entry.z < -600 || entry.z > 600) {
+        throw new Error(`Configuração inválida: coordenadas fora do mundo em ${label} (${entry.id}).`);
+      }
+    }
+  };
+  checkEntries('monstros', config.monsters || []);
+  checkEntries('terreno', config.terrain || []);
+  const assetIds = new Set<string>();
+  for (const asset of config.assets || []) {
+    if (!asset.id || assetIds.has(asset.id)) {
+      throw new Error(`Configuração inválida: id de asset duplicado ou vazio (${asset.id || 'sem id'}).`);
+    }
+    assetIds.add(asset.id);
+  }
+  if (new Blob([JSON.stringify(config)]).size > MAX_CONFIG_BYTES) {
+    throw new Error('Configuração inválida: documento grande demais para publicar com segurança.');
+  }
+}
+
 export async function saveAdminWorldConfig(config: AdminWorldConfig): Promise<void> {
   assertAdmin();
+  validateAdminWorldConfig(config);
   await setDoc(configRef, { config, updatedAt: serverTimestamp(), updatedBy: auth.currentUser!.uid });
 }
 
