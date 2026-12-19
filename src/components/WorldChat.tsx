@@ -5,11 +5,10 @@ import {
   subscribeWorldChat,
 } from '../game/FirebaseMultiplayer';
 import {
+  CHAT_COOLDOWN_MS,
   CHAT_MAX_TEXT_LENGTH,
   canSendChat,
   filterChatMessages,
-  mergeChatMessages,
-  sanitizeChatText,
   type WorldChatMessage,
   type WorldChatScope,
 } from '../game/WorldChat';
@@ -58,9 +57,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
     }
     return subscribeWorldChat(
       (next) => {
-        // Snapshot pode vir de outra instância serverless com histórico
-        // divergente: mesclar por id, nunca apagar o que já foi visto.
-        setMessages((prev) => mergeChatMessages(prev, next));
+        setMessages(next);
         setError(null);
       },
       (err) => setError(err.message),
@@ -81,7 +78,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
   // Keep the newest message in view.
   useEffect(() => {
     const el = listRef.current;
-    if (el) requestAnimationFrame(() => { el.scrollTop = el.scrollHeight; });
+    if (el) el.scrollTop = el.scrollHeight;
   }, [visible.length, open, scope]);
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -89,26 +86,9 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
     if (!canChat || sending) return;
     const now = Date.now();
     if (!canSendChat(lastSentAtRef.current, now)) {
-      setError('Aguarde.');
+      setError('Aguarde um instante antes de enviar outra mensagem.');
       return;
     }
-    const text = sanitizeChatText(draft);
-    if (!text) return;
-    const clientMessageId = `c_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
-    // Echo otimista: a mensagem aparece na hora e fica até o servidor
-    // confirmar o mesmo id (mescla por id, sem duplicar nem sumir).
-    setMessages((prev) => mergeChatMessages(prev, [{
-      id: clientMessageId,
-      uid: uid!,
-      characterId: characterId!,
-      characterName,
-      scope,
-      region,
-      text,
-      createdAtMs: Date.now(),
-      pending: true,
-    }]));
-    setDraft('');
     setSending(true);
     setError(null);
     try {
@@ -117,14 +97,12 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
         characterName,
         scope,
         region,
-        text,
-        clientMessageId,
+        text: draft,
       });
       lastSentAtRef.current = Date.now();
+      setDraft('');
     } catch (err) {
-      setMessages((prev) => prev.filter((m) => m.id !== clientMessageId));
-      setDraft((d) => d || text);
-      setError(err instanceof Error ? err.message : 'Erro ao enviar.');
+      setError(err instanceof Error ? err.message : 'Não foi possível enviar a mensagem.');
     } finally {
       setSending(false);
     }
@@ -137,9 +115,9 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
         onClick={() => setOpen(true)}
         aria-label="Abrir chat do mundo"
         data-testid="world-chat-open"
-        className="ink-button fixed left-3 bottom-[24vmin] z-30 cursor-pointer flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-extrabold text-stone-100 shadow-lg"
+        className="ink-button fixed left-[2vmin] bottom-[26vmin] z-30 cursor-pointer flex items-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-extrabold text-stone-100"
       >
-        <MessageSquare className="w-3.5 h-3.5 text-white" />
+        <MessageSquare className="w-3.5 h-3.5 text-amber-300" />
         Chat
         {unread > 0 && (
           <span
@@ -156,12 +134,12 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
   return (
     <div
       data-testid="world-chat"
-      className="sa-panel fixed left-3 bottom-[24vmin] z-30 w-[min(72vw,264px)] sa-radius p-2.5 text-stone-100 shadow-2xl backdrop-blur-sm"
+      className="sa-panel fixed left-[2vmin] bottom-[26vmin] z-30 w-[min(88vw,360px)] rounded-2xl p-3 text-stone-100"
     >
-      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+      <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-white">
-          <MessageSquare className="w-3.5 h-3.5 text-white" />
-          Chat
+          <MessageSquare className="w-3.5 h-3.5 text-amber-300" />
+          Chat do Mundo
         </span>
         <div className="flex items-center gap-1">
           {(
@@ -177,7 +155,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
               aria-pressed={scope === tab.id}
               data-active={scope === tab.id}
               title={tab.id === 'global' ? 'Mensagens de todo o mundo' : `Só quem está em ${regionLabel}`}
-              className="sa-tab cursor-pointer whitespace-nowrap px-2 py-0.5 rounded-full text-[10px] font-extrabold"
+              className="sa-tab cursor-pointer max-w-[130px] truncate px-2.5 py-1 rounded-full text-[10px] font-extrabold"
             >
               {tab.label}
             </button>
@@ -186,7 +164,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
             type="button"
             onClick={() => setOpen(false)}
             aria-label="Fechar chat"
-            className="ink-button cursor-pointer p-1 sa-radius text-stone-300 hover:text-white"
+            className="ink-button cursor-pointer p-1 rounded-lg text-stone-300 hover:text-white"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -196,17 +174,17 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
       <div
         ref={listRef}
         data-testid="world-chat-messages"
-        className="sa-scroll mt-2 max-h-36 overflow-y-auto sa-radius bg-stone-950/80 border border-stone-800 p-2 space-y-1"
+        className="sa-scroll mt-2.5 h-36 overflow-y-auto rounded-xl bg-stone-950/90 border-2 border-stone-800 p-2.5 space-y-1.5"
       >
         {visible.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-1 py-2 text-center">
-            <MessageSquare className="w-5 h-5 text-stone-600" aria-hidden="true" />
+          <div className="flex h-full flex-col items-center justify-center gap-1.5 text-center">
+            <MessageSquare className="w-6 h-6 text-stone-600" aria-hidden="true" />
             <p className="text-[11px] font-semibold text-stone-400">
               {canChat
                 ? scope === 'global'
-                  ? 'Sem mensagens.'
-                  : 'Sem mensagens.'
-                : 'Chat online.'}
+                  ? 'Nenhuma mensagem ainda. Diga oi para o mundo!'
+                  : `Silêncio em ${regionLabel}… puxe assunto com quem está por aqui!`
+                : 'Entre online para ler e enviar mensagens.'}
             </p>
           </div>
         ) : (
@@ -215,15 +193,15 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
             return (
               <p
                 key={m.id}
-                className={`text-[11px] leading-snug break-words sa-radius px-1.5 py-1 ${mine ? 'bg-red-950/60 border border-red-900/70' : ''}`}
+                className={`text-[11px] leading-snug break-words rounded-lg px-1.5 py-1 ${mine ? 'bg-red-950/60 border border-red-900/70' : ''}`}
               >
                 <span className="text-stone-500 font-tabular">{formatTime(m.createdAtMs)}</span>{' '}
-                <span className={mine ? 'font-extrabold text-white' : 'font-extrabold text-stone-100'}>
+                <span className={mine ? 'font-extrabold text-amber-300' : 'font-extrabold text-cyan-300'}>
                   {m.characterName}
                   {mine ? ' (você)' : ''}
                 </span>
                 <span className="text-stone-400">: </span>
-                <span className={m.pending ? 'text-stone-400 italic' : 'text-stone-100'}>{m.text}{m.pending ? ' …' : ''}</span>
+                <span className="text-stone-100">{m.text}</span>
               </p>
             );
           })
@@ -231,7 +209,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
       </div>
 
       {error && (
-        <p role="alert" className="mt-1.5 sa-radius border border-red-800 bg-red-950/70 px-2 py-1 text-[10px] font-bold text-red-200">
+        <p role="alert" className="mt-1.5 rounded-lg border border-red-800 bg-red-950/70 px-2 py-1 text-[10px] font-bold text-red-200">
           {error}
         </p>
       )}
@@ -246,23 +224,30 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
             // Typing needs the cursor back from pointer-lock mouse mode.
             if (document.pointerLockElement) document.exitPointerLock();
           }}
-          disabled={!canChat}
+          disabled={!canChat || sending}
           maxLength={CHAT_MAX_TEXT_LENGTH}
-          placeholder={canChat ? 'Mensagem…' : 'Chat online'}
+          placeholder={canChat ? 'Mensagem… (Enter envia)' : 'Chat só no modo online'}
           aria-label="Mensagem do chat"
           data-testid="world-chat-input"
-          className="sa-input min-w-0 flex-1 rounded-full px-3 py-1.5 text-[11px]"
+          className="sa-input min-w-0 flex-1 rounded-xl px-3 py-2 text-[11px]"
         />
         <button
           type="submit"
           disabled={!canChat || sending || !draft.trim()}
           aria-label="Enviar mensagem"
           data-testid="world-chat-send"
-          className="ink-cta cursor-pointer flex items-center justify-center p-2 rounded-full text-white disabled:opacity-50 disabled:cursor-not-allowed"
+          className="ink-cta cursor-pointer flex items-center gap-1 px-3 py-2 rounded-xl text-[11px] font-extrabold text-white disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Send className="w-3.5 h-3.5" />
+          Enviar
         </button>
       </form>
+      <p className="mt-1.5 flex items-center justify-between text-[9px] text-stone-500">
+        <span>{scope === 'global' ? 'Todos os jogadores leem' : `Só ${regionLabel}`}</span>
+        <span className="font-tabular">
+          {draft.length}/{CHAT_MAX_TEXT_LENGTH} · espera de {CHAT_COOLDOWN_MS / 1000}s
+        </span>
+      </p>
     </div>
   );
 }

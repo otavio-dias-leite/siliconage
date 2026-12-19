@@ -19,8 +19,6 @@ export interface WorldChatMessage {
   region: RegionId;
   text: string;
   createdAtMs: number;
-  /** Local optimistic echo, not yet confirmed by the server. */
-  pending?: boolean;
 }
 
 export const CHAT_MAX_TEXT_LENGTH = 240;
@@ -77,25 +75,5 @@ export function filterChatMessages(
   return messages
     .filter((m) => (scope === 'global' ? m.scope === 'global' : m.scope === 'region' && m.region === region))
     .sort((a, b) => a.createdAtMs - b.createdAtMs)
-    .slice(-limit);
-}
-
-/**
- * Merges a server snapshot into the messages already seen, by id.
- * The Vercel memory backend can answer from different serverless
- * instances with divergent histories, so a snapshot must never delete
- * a message the player already saw (or just sent): union by id,
- * server copy wins over the optimistic echo, oldest first.
- */
-export function mergeChatMessages(
-  existing: WorldChatMessage[],
-  incoming: WorldChatMessage[],
-  limit: number = CHAT_HISTORY_LIMIT * 2,
-): WorldChatMessage[] {
-  const byId = new Map<string, WorldChatMessage>();
-  for (const m of existing) byId.set(m.id, m);
-  for (const m of incoming) byId.set(m.id, { ...m, pending: false });
-  return [...byId.values()]
-    .sort((a, b) => a.createdAtMs - b.createdAtMs || a.id.localeCompare(b.id))
     .slice(-limit);
 }

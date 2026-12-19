@@ -4,7 +4,6 @@ import { MeadowAudio } from './Audio';
 import { beaconPrompt, nextBeaconColor } from './Beacon';
 import {
   DASH_COOLDOWN,
-  GAIT_RAD_PER_UNIT,
   createInitialPlayerState,
   groundHeightAt,
   normalizeAngle,
@@ -14,13 +13,10 @@ import {
 import { buildContinentWorld, type ContinentWorld } from './ContinentWorld';
 import { ARMOR_SHOP_PRICE, HELD_ITEMS } from './ItemCatalog';
 import {
+  createLayeredChibiActor,
   loadSharedLayeredAtlas,
   type LayeredChibiActor,
 } from './LayeredChibiActor';
-// Estrutura 3D: player e outros players são o personagem base 3D chibi SD
-// rigado. O ator 2D em camadas fica guardado no código, sem render principal.
-import { ObjectWorld, createObjectPlayerActor, commonParticleTexture } from './ObjectWorld';
-import { OBJECTS, StorageBox, playPoker, clampCameraPitch, INTERIOR_ORIGIN, EXTERIOR_RETURN } from './Objects';
 import { createNpcWorldSystem, type NpcWorldSystem } from './NpcSystem';
 import { createSlimeWorldSystem, type SlimeWorldSystem } from './SlimeSystem';
 import {
@@ -28,6 +24,7 @@ import {
   INTERIORS,
   PLAZA_BEACON,
   REGIONS,
+  cameraModeFromDistance,
   detectRegionAt,
   findNearbyNpc,
   findNearbyPortal,
@@ -54,15 +51,6 @@ import {
   type GroupId,
 } from './Groups';
 import { tickSurvival, eatMeat } from './alpha/survival';
-import { isEmptyNatureStage } from './WorldStage';
-import { direction8WithHysteresis } from './Direction8';
-import { criticallyDamped, damp, dampFactor, movingWithHysteresis } from './Smoothing';
-import {
-  createNatureGround,
-  NATURE_FOG_HEX,
-  NATURE_SKY_HEX,
-  type NatureGround,
-} from './NatureGround';
 import { SADDLE } from './alpha/entities';
 import type {
   ActivePrompt,
@@ -129,7 +117,6 @@ interface RemoteActorEntry {
   velX: number;
   velZ: number;
   lastTargetChangeMs: number;
-  lastDirection: SpriteDirection;
 }
 
 /** Remote avatars are hidden/removed if no presence update arrives for this long. */
@@ -141,12 +128,9 @@ const CAMERA_MODE_TARGETS: Record<CameraMode, { dist: number; pitch: number }> =
   first: { dist: 0.4, pitch: 0.04 },
   third: { dist: 11.2, pitch: 0.28 },
   tactical: { dist: 23.5, pitch: 0.88 },
+  // Vista superior: câmera bem acima olhando p/ baixo (8 superiores).
   topdown: { dist: 30, pitch: 1.38 },
-  // Padrão do Otávio: vista de horizonte sempre, inclusive andando
-  // para cima. Tileset top-down fica guardado, sem usar.
-  horizon: { dist: 11.2, pitch: 0.28 },
 };
-const CAMERA_HORIZON = { dist: 11.2, pitch: 0.28 };
 
 /**
  * Iluminação/fog por região (polimento): cada bioma tem clima próprio e
@@ -217,16 +201,12 @@ export class SiliconAgeEngine {
   private targetFogColor = new THREE.Color(REGIONS.meadow.fogHex);
 
   private textures: WorldTexturePack;
-  private natureGround: NatureGround | null = null;
   private world: ContinentWorld;
   private slimes: SlimeWorldSystem;
   private npcs: NpcWorldSystem;
   private worldContent: WorldContentSystem;
   private alphaWorld: AlphaWorldSystem;
   private decorations: DecorationWorldSystem;
-  private objectWorld: ObjectWorld | null = null;
-  private storage = new StorageBox();
-  private questKills = 0;
   /** Materiais de decoração destruída (madeira/pedra/cristal), na sessão. */
   private materials = { madeira: 0, pedra: 0, cristal: 0 };
   /** Grupos que já se voltaram contra o player nesta sessão. */
@@ -313,20 +293,18 @@ export class SiliconAgeEngine {
   private hungerWarned = false;
 
   // Camera state
-  private cameraMode: CameraMode = 'horizon';
+  private cameraMode: CameraMode = 'third';
   private cameraYaw = 0;
   private targetCameraYaw = 0;
-  private cameraDist = CAMERA_HORIZON.dist;
-  private targetCameraDist = CAMERA_HORIZON.dist;
-  private cameraPitch = CAMERA_HORIZON.pitch;
-  private targetCameraPitch = CAMERA_HORIZON.pitch;
+  private cameraDist = CAMERA_MODE_TARGETS.third.dist;
+  private targetCameraDist = CAMERA_MODE_TARGETS.third.dist;
+  private cameraPitch = CAMERA_MODE_TARGETS.third.pitch;
+  private targetCameraPitch = CAMERA_MODE_TARGETS.third.pitch;
   private fpPitch = 0.02;
   private targetFpPitch = 0.02;
   private mouseSensitivity = 1.0;
   private pointerLocked = false;
   private camLookTarget = new THREE.Vector3(0, 2.0, 12.5);
-  private camVel = new THREE.Vector3();
-  private physicsAccum = 0;
   private camShakeTrauma = 0;
 
   // Input state
@@ -435,59 +413,36 @@ export class SiliconAgeEngine {
     this.keyLight.shadow.normalBias = 0.025;
     this.scene.add(this.keyLight);
     this.scene.add(this.keyLight.target);
-    // Rim light suave: contorno luminoso no personagem chibi 3D.
-    const rimLight = new THREE.DirectionalLight(0xbfe0ff, 0.85);
-    rimLight.position.set(-18, 14, -22);
-    this.scene.add(rimLight);
 
     void loadSharedLayeredAtlas();
 
     this.textures = createWorldTexturePack(this.renderer.capabilities.getMaxAnisotropy());
-    // Estágio vazio (decisão do Otávio, aos poucos): só chão de natureza
-    // + player. Os sistemas abaixo são construídos (código intacto p/
-    // adicionar um por um depois), mas NÃO entram na cena neste estágio.
-    const emptyStage = isEmptyNatureStage();
-    if (emptyStage) {
-      this.sceneBgColor.setHex(NATURE_SKY_HEX);
-      this.sceneFogColor.setHex(NATURE_FOG_HEX);
-      this.targetBgColor.setHex(NATURE_SKY_HEX);
-      this.targetFogColor.setHex(NATURE_FOG_HEX);
-      const fog = this.scene.fog as THREE.Fog;
-      fog.color.setHex(NATURE_FOG_HEX);
-      fog.near = 55;
-      fog.far = 210;
-      this.natureGround = createNatureGround(
-        this.renderer.capabilities.getMaxAnisotropy(),
-      );
-      this.scene.add(this.natureGround.root);
-    }
     this.world = buildContinentWorld(this.textures);
-    if (!emptyStage) this.scene.add(this.world.root);
+    this.scene.add(this.world.root);
 
     this.slimes = createSlimeWorldSystem(this.textures.contactShadow);
-    if (!emptyStage) this.scene.add(this.slimes.root);
+    this.scene.add(this.slimes.root);
 
     this.npcs = createNpcWorldSystem(this.textures.contactShadow);
-    if (!emptyStage) this.scene.add(this.npcs.root);
+    this.scene.add(this.npcs.root);
     this.worldContent = new WorldContentSystem();
-    if (!emptyStage) this.scene.add(this.worldContent.root);
+    this.scene.add(this.worldContent.root);
 
     this.alphaWorld = createAlphaWorldSystem(this.textures.contactShadow);
-    if (!emptyStage) this.scene.add(this.alphaWorld.root);
+    this.scene.add(this.alphaWorld.root);
 
     this.decorations = createDecorationWorldSystem(this.textures.contactShadow);
-    if (!emptyStage) this.scene.add(this.decorations.root);
+    this.scene.add(this.decorations.root);
 
-    this.objectWorld = new ObjectWorld(this.textures.contactShadow);
-    this.scene.add(this.objectWorld.root);
-    this.localActor = createObjectPlayerActor(this.textures.contactShadow);
+    this.localActor = createLayeredChibiActor(this.textures.contactShadow);
     this.scene.add(this.localActor.group);
 
     // Pre-allocate pooled particles
-    this.particleGeo = new THREE.PlaneGeometry(0.42, 0.42);
+    this.particleGeo = new THREE.DodecahedronGeometry(0.18, 0);
     this.particleMat = new THREE.MeshBasicMaterial({
-      color: 0xffffff, map: commonParticleTexture(),
-      transparent: true, opacity: 0.88, depthWrite: false, side: THREE.DoubleSide,
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.88,
     });
     this.particleMesh = new THREE.InstancedMesh(
       this.particleGeo,
@@ -526,12 +481,10 @@ export class SiliconAgeEngine {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
 
-    // Título: o player no campo de natureza (estágio vazio), enquadrado
-    // à direita p/ o menu à esquerda respirar.
+    // Title showcase frames the sunlit Pradaria Village plaza (Tavern, Forge, Train & Silicon Beacon!)
     this.location = 'overworld';
-    this.player = createInitialPlayerState(0, 0, 0, 'overworld');
-    this.camLookTarget.set(0, this.player.y + 1.4, 0);
-    this.camVel.set(0, 0, 0);
+    this.player = createInitialPlayerState(0, 11.8, 0, 'overworld');
+    this.camLookTarget.set(0, this.player.y + 1.4, 8.0);
     this.localActor.update(
       this.player,
       'S',
@@ -644,8 +597,12 @@ export class SiliconAgeEngine {
         this.dashQueued = true;
       } else if (code === 'KeyJ' || code === 'KeyF') {
         this.attackQueued = true;
+      } else if (code === 'KeyC') {
+        this.cycleCameraMode();
       } else if (code === 'Tab') {
         e.preventDefault();
+        if (this.pointerLocked) this.exitMouseLock();
+        else this.requestMouseLock();
       }
     }
 
@@ -697,24 +654,64 @@ export class SiliconAgeEngine {
       return;
     }
 
+    if (e.pointerType === 'mouse' && e.button === 0) {
+      this.requestMouseLock();
+    }
+
     this.draggingCamera = true;
     this.dragStartX = e.clientX;
     this.dragStartY = e.clientY;
     this.dragMoved = false;
   };
 
-  private onMouseMove = (_e: MouseEvent) => {
-    // Câmera fixa (horizonte/top-down ao subir): mouse não gira a vista.
+  private onMouseMove = (e: MouseEvent) => {
+    if (!this.pointerLocked || this.phase !== 'playing' || this.activeNpcId) return;
+    const dx = THREE.MathUtils.clamp(e.movementX || 0, -180, 180);
+    const dy = THREE.MathUtils.clamp(e.movementY || 0, -180, 180);
+    const sens = 0.0028 * this.mouseSensitivity;
+
+    this.targetCameraYaw -= dx * sens;
+    if (this.cameraMode === 'first') {
+      this.targetFpPitch = THREE.MathUtils.clamp(
+        this.targetFpPitch - dy * sens * 0.85,
+        -0.78,
+        0.78,
+      );
+    } else {
+      this.targetCameraPitch = THREE.MathUtils.clamp(
+        this.targetCameraPitch + dy * sens * 0.72,
+        0.12,
+        1.15,
+      );
+    }
   };
 
   private onPointerMove = (e: PointerEvent) => {
-    if (!this.draggingCamera || this.phase !== 'playing' || this.activeNpcId) {
+    if (this.pointerLocked || !this.draggingCamera || this.phase !== 'playing' || this.activeNpcId) {
       return;
     }
-    // Só registra arrasto (clique x arrasto); câmera não gira.
     const dx = e.clientX - this.dragStartX;
     const dy = e.clientY - this.dragStartY;
     if (Math.abs(dx) > 4 || Math.abs(dy) > 4) this.dragMoved = true;
+    if (this.dragMoved) {
+      const sens = 0.006 * this.mouseSensitivity;
+      this.targetCameraYaw -= dx * sens;
+      if (this.cameraMode === 'first') {
+        this.targetFpPitch = THREE.MathUtils.clamp(
+          this.targetFpPitch - dy * sens * 0.7,
+          -0.78,
+          0.78,
+        );
+      } else {
+        this.targetCameraPitch = THREE.MathUtils.clamp(
+          this.targetCameraPitch + dy * sens * 0.65,
+          0.12,
+          this.cameraMode === 'topdown' ? 1.48 : 1.15,
+        );
+      }
+      this.dragStartX = e.clientX;
+      this.dragStartY = e.clientY;
+    }
   };
 
   private onPointerUp = (e: PointerEvent) => {
@@ -726,8 +723,28 @@ export class SiliconAgeEngine {
   };
 
   private onWheel = (e: WheelEvent) => {
-    // Sem zoom: a vista é horizonte, ou top-down ao andar para cima.
-    if (this.phase === 'playing') e.preventDefault();
+    if (this.phase !== 'playing' || this.activeNpcId) return;
+    e.preventDefault();
+    if (this.cameraMode === 'topdown') {
+      this.targetCameraDist = THREE.MathUtils.clamp(
+        this.targetCameraDist + e.deltaY * 0.03,
+        18,
+        42,
+      );
+      return;
+    }
+    const nextDist = THREE.MathUtils.clamp(this.targetCameraDist + e.deltaY * 0.015, 0.2, 34.0);
+    this.targetCameraDist = nextDist;
+    const nextMode = cameraModeFromDistance(nextDist);
+    if (nextMode !== this.cameraMode) {
+      this.cameraMode = nextMode;
+      if (nextMode === 'tactical') {
+        this.targetCameraPitch = Math.max(this.targetCameraPitch, 0.78);
+      } else if (nextMode === 'third') {
+        this.targetCameraPitch = THREE.MathUtils.clamp(this.targetCameraPitch, 0.16, 0.56);
+      }
+      this.emitHud();
+    }
   };
 
   private handleResize() {
@@ -804,7 +821,6 @@ export class SiliconAgeEngine {
   public loadCharacterIntoWorld(slot: CharacterSlotData, spawnInVehicle: boolean) {
     this.audio.unlock();
     this.characterName = slot.name || 'Viajante';
-    this.localActor.setNameTag(this.characterName);
     this.level = Math.max(1, slot.level || 1);
     this.xp = Math.max(0, slot.xp || 0);
     this.slimesDefeated = Math.max(0, slot.slimesDefeated || 0);
@@ -827,10 +843,8 @@ export class SiliconAgeEngine {
         ? localStorage.getItem(`siliconage.alpha1.profile.${slot.characterId}`)
         : null;
       const profile = raw ? JSON.parse(raw) as { ageStage?: string; specializationId?: string } : null;
-      // Player em escala cheia: o encolhimento "infantil" deixava o
-      // personagem minúsculo e ilegível no mundo.
-      void profile?.ageStage;
-      this.localActor.group.scale.setScalar(1);
+      const scale = profile?.ageStage === 'infantil' ? 0.62 : 1;
+      this.localActor.group.scale.setScalar(scale);
       if (profile?.specializationId === 'cavaleiro') this.ownedSaddle = true;
     } catch { /* sem perfil Alpha: adulto */ }
     this.mounted = false;
@@ -844,53 +858,28 @@ export class SiliconAgeEngine {
     this.currentRegion = region.id;
     this.activeNpcId = null;
 
-    if (isEmptyNatureStage()) {
-      // Jogar = campo plano de natureza, sem nada. Spawn no centro,
-      // de frente p/ a câmera.
-      this.location = 'overworld';
-      this.currentRegion = 'meadow';
-      this.player = createInitialPlayerState(0, 0, 0, 'overworld');
-      this.camLookTarget.set(0, this.player.y + 1.35, 0);
-    this.camVel.set(0, 0, 0);
-    } else if (spawnInVehicle) {
+    if (spawnInVehicle) {
       const interiorId = getInteriorForRegion(region.id);
       const room = INTERIORS[interiorId];
       this.location = interiorId;
       this.player = createInitialPlayerState(room.spawnX, room.spawnZ - 1.2, 0, interiorId);
       this.camLookTarget.set(this.player.x, 1.35, this.player.z);
-    this.camVel.set(0, 0, 0);
     } else {
       this.location = 'overworld';
       const sx = slot.posX > 900 ? region.spawnX : slot.posX;
       const sz = slot.posX > 900 ? region.spawnZ : slot.posZ;
       this.player = createInitialPlayerState(sx, sz, region.spawnFacing, 'overworld');
       this.camLookTarget.set(this.player.x, this.player.y + 1.35, this.player.z);
-    this.camVel.set(0, 0, 0);
     }
 
     this.cameraYaw = 0;
     this.targetCameraYaw = 0;
-    this.setCameraMode('horizon');
+    this.setCameraMode('third');
     this.setPhase('playing');
     this.emitHud();
   }
 
   public teleportToRegion(regionId: RegionId) {
-    if (isEmptyNatureStage()) {
-      // Sem regiões/veículos neste estágio: embarcar cai no campo.
-      this.currentRegion = 'meadow';
-      this.location = 'overworld';
-      this.activeNpcId = null;
-      this.player = createInitialPlayerState(0, 0, 0, 'overworld');
-      this.camLookTarget.set(0, this.player.y + 1.35, 0);
-    this.camVel.set(0, 0, 0);
-      this.cameraYaw = 0;
-      this.targetCameraYaw = 0;
-      this.setPhase('playing');
-      this.onProgressChange?.(this.getCurrentCharacterSnapshot());
-      this.emitHud();
-      return;
-    }
     const region = REGIONS[regionId] || REGIONS.meadow;
     const interiorId = getInteriorForRegion(region.id);
     const room = INTERIORS[interiorId];
@@ -899,7 +888,6 @@ export class SiliconAgeEngine {
     this.activeNpcId = null;
     this.player = createInitialPlayerState(room.spawnX, room.spawnZ - 1.2, 0, interiorId);
     this.camLookTarget.set(this.player.x, 1.35, this.player.z);
-    this.camVel.set(0, 0, 0);
     this.cameraYaw = 0;
     this.targetCameraYaw = 0;
     this.setPhase('playing');
@@ -921,7 +909,6 @@ export class SiliconAgeEngine {
 
   public interactNearby() {
     if (this.phase !== 'playing' || this.pendingTeleport || this.activeNpcId) return;
-    if (this.objectWorld) { this.interactObject(); return; }
 
     // Priority 1: Enter / Exit 2D Doorway Portal (Building, Tavern, Shop, House, Train, Zeppelin, Ship)
     if (this.nearbyPortal) {
@@ -1241,24 +1228,19 @@ export class SiliconAgeEngine {
     this.emitHud();
   }
 
-  /**
-   * Câmera única do Otávio: vista de horizonte sempre, inclusive
-   * andando para cima. Câmera e animação são sistemas independentes:
-   * a direção/animação do personagem não muda a câmera, e a câmera
-   * não muda a animação. Modos antigos/top-down ficam guardados no
-   * código, inacessíveis nesta fase.
-   */
-  public setCameraMode(_mode: CameraMode) {
-    this.cameraMode = 'horizon';
-    this.cameraYaw = 0;
-    this.targetCameraYaw = 0;
-    this.targetCameraDist = CAMERA_HORIZON.dist;
-    this.targetCameraPitch = CAMERA_HORIZON.pitch;
+  public setCameraMode(mode: CameraMode) {
+    this.cameraMode = mode;
+    const cfg = CAMERA_MODE_TARGETS[mode];
+    this.targetCameraDist = cfg.dist;
+    if (mode === 'first') this.targetFpPitch = 0.02;
+    else this.targetCameraPitch = cfg.pitch;
     this.emitHud();
   }
 
   public cycleCameraMode() {
-    this.setCameraMode('horizon');
+    const order: CameraMode[] = ['third', 'first', 'tactical', 'topdown'];
+    const next = order[(order.indexOf(this.cameraMode) + 1) % order.length];
+    this.setCameraMode(next);
   }
 
   public setMouseSensitivity(val: number) {
@@ -1313,7 +1295,7 @@ export class SiliconAgeEngine {
       seen.add(remoteId);
       let entry = this.remoteActors.get(remoteId);
       if (!entry) {
-        const actor = createObjectPlayerActor(this.textures.contactShadow, rp.characterName);
+        const actor = createLayeredChibiActor(this.textures.contactShadow, rp.characterName);
         this.scene.add(actor.group);
         const state = createInitialPlayerState(rp.x, rp.z, rp.facingAngle, rp.location);
         state.y = rp.y;
@@ -1339,7 +1321,6 @@ export class SiliconAgeEngine {
           velX: 0,
           velZ: 0,
           lastTargetChangeMs: now,
-          lastDirection: resolveSpriteDirection(rp.facingAngle, 0),
         };
         this.remoteActors.set(remoteId, entry);
       } else {
@@ -1500,12 +1481,7 @@ export class SiliconAgeEngine {
     this.playerLiving.alive = false;
     this.playerLiving.respawnAtMs = nowMs + 4_000;
     this.spawnBurst(this.player.x, this.player.y + 1.0, this.player.z, 26, 0xef4444, 5.0, 0.8);
-    this.showToast(
-      isEmptyNatureStage()
-        ? 'Você morreu! Renascendo no campo...'
-        : 'Você morreu! Renascendo na Vila da Pradaria...',
-      4,
-    );
+    this.showToast('Você morreu! Renascendo na Vila da Pradaria...', 4);
     this.emitHud();
   }
 
@@ -1513,11 +1489,8 @@ export class SiliconAgeEngine {
     const spawn = REGIONS.meadow;
     this.location = 'overworld';
     this.currentRegion = 'meadow';
-    this.player = isEmptyNatureStage()
-      ? createInitialPlayerState(0, 0, 0, 'overworld')
-      : createInitialPlayerState(spawn.spawnX, spawn.spawnZ, spawn.spawnFacing, 'overworld');
+    this.player = createInitialPlayerState(spawn.spawnX, spawn.spawnZ, spawn.spawnFacing, 'overworld');
     this.camLookTarget.set(this.player.x, this.player.y + 1.35, this.player.z);
-    this.camVel.set(0, 0, 0);
     this.hp = this.maxHp;
     this.hunger = Math.max(this.hunger, 60);
     this.isDead = false;
@@ -1558,13 +1531,10 @@ export class SiliconAgeEngine {
     }
   }
 
-  private particlesWereActive = false;
   private updateParticles(dt: number) {
-    let anyActive = false;
     for (let i = 0; i < this.maxParticles; i++) {
       const p = this.particles[i];
       if (!p.active) continue;
-      anyActive = true;
       p.age += dt;
       if (p.age >= p.maxAge) {
         p.active = false;
@@ -1580,17 +1550,14 @@ export class SiliconAgeEngine {
       p.z += p.vz * dt;
       const life = 1 - p.age / p.maxAge;
       this._dummy.position.set(p.x, p.y, p.z);
-      this._dummy.quaternion.copy(this.camera.quaternion);
+      this._dummy.rotation.set(p.age * 4, p.age * 3, 0);
       this._dummy.scale.setScalar(p.baseScale * life);
       this._dummy.updateMatrix();
       this.particleMesh.setMatrixAt(i, this._dummy.matrix);
       this.particleMesh.setColorAt(i, this._color.setHex(p.colorHex));
     }
-    if (anyActive || this.particlesWereActive) {
-      this.particleMesh.instanceMatrix.needsUpdate = true;
-      if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
-    }
-    this.particlesWereActive = anyActive;
+    this.particleMesh.instanceMatrix.needsUpdate = true;
+    if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
   }
 
   private readMovementInput(): MovementInput {
@@ -1655,9 +1622,7 @@ export class SiliconAgeEngine {
       this.player.animState === 'run' ||
       this.player.animState === 'dash';
 
-    const locLabel = isEmptyNatureStage()
-      ? 'Campo'
-      : getLocationLabel(this.location, this.currentRegion, inSea);
+    const locLabel = getLocationLabel(this.location, this.currentRegion, inSea);
 
     const onlineRoster: HudState['onlineRoster'] = [
       {
@@ -1726,9 +1691,8 @@ export class SiliconAgeEngine {
       respawnInSec: this.isDead
         ? respawnInSec(this.playerLiving, Date.now())
         : 0,
-      zoneName: isEmptyNatureStage()
-        ? 'Campo'
-        : this.location === 'overworld'
+      zoneName:
+        this.location === 'overworld'
           ? zoneAt(this.player.x, this.player.z).name
           : locLabel,
       groundId:
@@ -1777,143 +1741,25 @@ export class SiliconAgeEngine {
         REMOTE_EXTRAPOLATE_MAX_S,
         (now - entry.lastTargetChangeMs) / 1000,
       );
-      const prevX = entry.state.x;
-      const prevZ = entry.state.z;
       const dx = entry.targetX + entry.velX * sinceChangeS - entry.state.x;
       const dz = entry.targetZ + entry.velZ * sinceChangeS - entry.state.z;
-      const lerpAlpha = dampFactor(9, dt);
+      const moveDist = Math.hypot(dx, dz);
+      const lerpAlpha = 1 - Math.exp(-9 * dt);
       entry.state.x += dx * lerpAlpha;
       entry.state.y += (entry.targetY - entry.state.y) * lerpAlpha;
       entry.state.z += dz * lerpAlpha;
       const diff = normalizeAngle(entry.targetFacing - entry.state.facingAngle);
-      entry.state.facingAngle = normalizeAngle(
-        entry.state.facingAngle + diff * dampFactor(14, dt),
-      );
-      // Separação visual suave: empurra sem teleportar (sem tremida
-      // nem placa pulando quando os players ficam perto).
-      const sepDx = entry.state.x - this.player.x;
-      const sepDz = entry.state.z - this.player.z;
-      const sepDist = Math.hypot(sepDx, sepDz);
-      if (sameLocation && sepDist < 1.15) {
-        const ang = sepDist > 0.01 ? Math.atan2(sepDx, sepDz) : entry.state.facingAngle + Math.PI;
-        const push = dampFactor(10, dt);
-        entry.state.x += (this.player.x + Math.sin(ang) * 1.15 - entry.state.x) * push;
-        entry.state.z += (this.player.z + Math.cos(ang) * 1.15 - entry.state.z) * push;
+      entry.state.facingAngle = normalizeAngle(entry.state.facingAngle + diff * lerpAlpha);
+      if (moveDist > 0.05) {
+        entry.state.gaitPhase = (entry.state.gaitPhase + moveDist * 1.4) % (Math.PI * 2);
       }
-      // Passada pela distância realmente percorrida na tela.
-      const actualMoved = Math.hypot(entry.state.x - prevX, entry.state.z - prevZ);
-      if (actualMoved > 0.0005) {
-        entry.state.gaitPhase =
-          (entry.state.gaitPhase + actualMoved * GAIT_RAD_PER_UNIT) % (Math.PI * 2);
-      }
-      const remoteSpeed = dt > 0 ? actualMoved / dt : 0;
-      if (entry.state.animState === 'walk' || entry.state.animState === 'idle') {
-        entry.state.animState = movingWithHysteresis(
-          entry.state.animState === 'walk',
-          remoteSpeed,
-          0.7,
-          0.35,
-        )
-          ? 'walk'
-          : 'idle';
-      }
-      entry.lastDirection = direction8WithHysteresis(
-        entry.state.facingAngle,
-        this.cameraYaw,
-        entry.lastDirection,
-      );
+      const dir = resolveSpriteDirection(entry.state.facingAngle, this.cameraYaw);
       const gy = groundHeightAt(entry.state.x, entry.state.z, entry.location);
-      entry.actor.setNameTagVisible(true);
-      entry.actor.update(entry.state, entry.lastDirection, this.camera, gy, entry.appearance, sameLocation, { topDown: false, dt });
+      entry.actor.update(entry.state, dir, this.camera, gy, entry.appearance, sameLocation, { topDown: this.cameraMode === 'topdown' });
     }
-  }
-
-  private interactObject() {
-    const ow = this.objectWorld!;
-    const near = ow.nearest(this.player.x, this.player.z);
-    if (ow.layer === 'interior' && !near && this.player.z > 62) {
-      ow.layer = 'exterior';
-      this.player.x = EXTERIOR_RETURN.x; this.player.z = EXTERIOR_RETURN.z;
-      this.camLookTarget.set(this.player.x, this.player.y + 1.35, this.player.z);
-      this.showToast('Exterior'); this.emitHud(); return;
-    }
-    if (!near) {
-      const hit = ow.attackNearest(this.player.x, this.player.z, 14);
-      if (hit) this.onCreatureHit(hit);
-      return;
-    }
-    const def = OBJECTS[near.defId];
-    if (def.subtype === 'estabelecimento') {
-      ow.layer = 'interior';
-      this.player.x = INTERIOR_ORIGIN.x; this.player.z = INTERIOR_ORIGIN.z + 6;
-      this.camLookTarget.set(this.player.x, this.player.y + 1.35, this.player.z);
-      this.showToast('Taverna — interior'); this.audio.playJump();
-    } else if (def.subtype === 'personagem') {
-      const q = def.quest!;
-      if (this.questKills >= 3) {
-        this.questKills = 0; this.gold += 80; this.xp += 100;
-        this.showToast(`Quest completa: ${q.titulo}. Recompensa: ${q.recompensa} +80 ouro`);
-      } else {
-        this.showToast(`${def.nome}: ${q.titulo} — ${q.objetivo} (${this.questKills}/3)`);
-      }
-      this.audio.playJump();
-    } else if (def.subtype === 'criatura') {
-      const hit = ow.attackNearest(this.player.x, this.player.z, 14);
-      if (hit) this.onCreatureHit(hit);
-    } else if (def.subtype === 'banco') {
-      ow.sitting = !ow.sitting;
-      if (ow.sitting) { this.player.x = near.x; this.player.z = near.z + 0.4; this.hp = Math.min(this.maxHp, this.hp + 20); }
-      this.showToast(ow.sitting ? 'Sentado. +20 vida' : 'Levantou');
-    } else if (def.subtype === 'armazem') {
-      const guardados = this.storage.listar();
-      if (guardados.length === 0) {
-        this.storage.guardar('Núcleo de Silício');
-        this.showToast('Armazém: guardou Núcleo de Silício');
-      } else {
-        const item = guardados[0]; this.storage.retirar(item);
-        this.showToast(`Armazém: retirou ${item} (${this.storage.listar().length} guardados)`);
-      }
-    } else if (def.subtype === 'mesa-baralho') {
-      const r = playPoker();
-      if (r.venceu) this.gold += 25; else this.gold = Math.max(0, this.gold - 10);
-      this.showToast(`Poker: ${r.voce.cartas.join(' ')} (${r.voce.nome}) x ${r.mesa.nome} — ${r.venceu ? 'venceu +25 ouro' : 'perdeu -10 ouro'}`);
-      this.audio.playJump();
-    }
-    this.emitHud();
-  }
-
-  private onCreatureHit(hit: { nome: string; drops: string[]; morreu: boolean }) {
-    this.audio.playJump();
-    this.spawnBurst(this.player.x, this.player.y + 1, this.player.z, 14, 0xe0344a, 3.6, 0.6);
-    if (hit.morreu) {
-      this.questKills += 1; this.slimesDefeated += 1; this.xp += 35;
-      hit.drops.forEach((d) => this.storage.guardar(d));
-      this.showToast(`${hit.nome} caiu. Drop: ${hit.drops.join(', ')} (no armazém)`);
-    } else {
-      this.showToast(`${hit.nome} atingido — Corte Voltaico`);
-    }
-    this.emitHud();
   }
 
   private updateProximityPrompts() {
-    if (this.objectWorld) {
-      this.nearbyPortal = null;
-      const near = this.objectWorld.nearest(this.player.x, this.player.z);
-      if (near) {
-        const def = OBJECTS[near.defId];
-        this.nearbyPrompt = { kind: 'npc', id: near.defId, label: `${def.interacao ?? 'Interagir'} — ${def.nome}`, sublabel: '' };
-      } else if (this.objectWorld.layer === 'interior' && this.player.z > 62) {
-        this.nearbyPrompt = { kind: 'portal', id: 'sair', label: 'Sair da Taverna', sublabel: '' };
-      } else {
-        this.nearbyPrompt = null;
-      }
-      return;
-    }
-    if (isEmptyNatureStage()) {
-      this.nearbyPortal = null;
-      this.nearbyPrompt = null;
-      return;
-    }
     this.nearbyPortal = findNearbyPortal(this.player.x, this.player.z, this.location);
     if (this.nearbyPortal) {
       this.nearbyPrompt = {
@@ -1976,7 +1822,6 @@ export class SiliconAgeEngine {
           this.currentRegion = dest.region;
           this.player = createInitialPlayerState(dest.x, dest.z, dest.facing, dest.location);
           this.camLookTarget.set(this.player.x, this.player.y + 1.35, this.player.z);
-    this.camVel.set(0, 0, 0);
           this.cameraYaw = 0;
           this.targetCameraYaw = 0;
           this.onProgressChange?.(this.getCurrentCharacterSnapshot());
@@ -1987,40 +1832,29 @@ export class SiliconAgeEngine {
         this.emitHud();
       }
 
-      this.objectWorld?.update(dt, this.camera, this.player.x, this.player.z);
-      this.natureGround?.update(dt);
-      if (!isEmptyNatureStage()) {
-        this.world.update(this.elapsed, dt, this.camera, this.location, false, this.sceneBgColor);
-        this.slimes.root.visible = this.location === 'overworld';
-        this.worldContent.update(this.elapsed, this.camera, this.location, this.currentRegion);
-      }
+      this.world.update(this.elapsed, dt, this.camera, this.location, this.cameraMode === 'topdown', this.sceneBgColor);
+      this.slimes.root.visible = this.location === 'overworld';
+      this.worldContent.update(this.elapsed, this.camera, this.location, this.currentRegion);
 
       if (this.phase !== 'playing') {
-        // Menu/seleção: sem nameplate fantasma nem atores remotos vazando
-        // atrás da UI; só o player de fundo do título, sem placa.
-        this.localActor.setNameTagVisible(false);
-        for (const entry of this.remoteActors.values()) entry.actor.group.visible = false;
         this.player.animTime += dt;
         this.player.facingAngle = 0;
         this.player.animState = 'idle';
         const groundY = groundHeightAt(this.player.x, this.player.z, 'overworld');
         this.player.y = groundY;
 
-        const swayYaw = Math.sin(this.elapsed * 0.18) * 0.14;
+        const swayYaw = Math.sin(this.elapsed * 0.25) * 0.22;
         this.cameraYaw = swayYaw;
-        const dist = 9.6;
-        const pitch = 0.24;
+        const dist = 11.2;
+        const pitch = 0.18;
         this.camera.position.set(
-          this.player.x + Math.sin(swayYaw) * dist,
-          groundY + 1.5 + Math.sin(pitch) * dist,
+          this.player.x + Math.sin(swayYaw) * dist - 1.2,
+          groundY + 1.4 + Math.sin(pitch) * dist,
           this.player.z + Math.cos(swayYaw) * dist,
         );
-        // Olha um pouco à esquerda do player: ele fica à direita do menu.
-        this.camera.lookAt(this.player.x - 1.7, groundY + 1.55, this.player.z - 0.6);
+        this.camera.lookAt(this.player.x - 0.8, groundY + 2.0, this.player.z - 5.2);
 
-        this.lastDirection = direction8WithHysteresis(
-          this.player.facingAngle, this.cameraYaw, this.lastDirection,
-        );
+        this.lastDirection = resolveSpriteDirection(this.player.facingAngle, this.cameraYaw);
         this.localActor.update(
           this.player,
           this.lastDirection,
@@ -2028,56 +1862,21 @@ export class SiliconAgeEngine {
           groundY,
           this.appearance,
           true,
-          { dt },
         );
-        if (!isEmptyNatureStage()) {
-          this.slimes.update(dt, this.elapsed, this.camera, this.player, false);
-          this.npcs.update(dt, this.elapsed, this.camera, 'overworld', this.player, false);
-        }
+        this.slimes.update(dt, this.elapsed, this.camera, this.player, false);
+        this.npcs.update(dt, this.elapsed, this.camera, 'overworld', this.player, false);
       } else {
         const input = this.readMovementInput();
         if (this.cameraMode === 'first') {
           this.player.facingAngle = normalizeAngle(this.cameraYaw + Math.PI);
         }
 
-        // Física em passo fixo (120 Hz): mesma trajetória em qualquer
-        // fps, sem tremida por dt variável. Eventos agregados do frame.
-        this.physicsAccum = Math.min(this.physicsAccum + dt, 0.05);
-        const events = {
-          footstep: false, jumped: false, landed: false, dashed: false,
-          attacked: false, wrapDx: 0, wrapDz: 0,
-        };
-        const STEP = 1 / 120;
-        let firstStep = true;
-        while (this.physicsAccum >= STEP) {
-          const stepInput = firstStep
-            ? input
-            : { ...input, jumpPressed: false, dashPressed: false, attackPressed: false };
-          const ev = stepPlayerPhysics(this.player, stepInput, this.cameraYaw, STEP, this.location);
-          events.footstep ||= ev.footstep;
-          events.jumped ||= ev.jumped;
-          events.landed ||= ev.landed;
-          events.dashed ||= ev.dashed;
-          events.attacked ||= ev.attacked;
-          events.wrapDx += ev.wrapDx;
-          events.wrapDz += ev.wrapDz;
-          this.physicsAccum -= STEP;
-          firstStep = false;
-        }
-
-        // Câmera independente da animação: horizonte sempre, a
-        // direção do personagem não altera dist/pitch/yaw.
-        this.targetCameraDist = CAMERA_HORIZON.dist;
-        this.targetCameraPitch = CAMERA_HORIZON.pitch;
-        this.targetCameraYaw = 0;
+        const events = stepPlayerPhysics(this.player, input, this.cameraYaw, dt, this.location);
 
         // Alpha 1.0 survival: fome drena; zerada, drena a vida.
-        // No campo vazio ainda não há comida: fome não drena.
-        const survival = isEmptyNatureStage()
-          ? { hunger: this.hunger, hp: this.hp }
-          : tickSurvival(
-              { hunger: this.hunger, hp: this.hp, maxHp: this.maxHp }, dt,
-            );
+        const survival = tickSurvival(
+          { hunger: this.hunger, hp: this.hp, maxHp: this.maxHp }, dt,
+        );
         this.hunger = survival.hunger;
         if (this.hunger <= 25 && !this.hungerWarned && !this.isDead) {
           this.hungerWarned = true;
@@ -2120,15 +1919,9 @@ export class SiliconAgeEngine {
         }
 
         const groundY = groundHeightAt(this.player.x, this.player.z, this.location);
-        const inSea =
-          !isEmptyNatureStage() &&
-          isInInfiniteSea(this.player.x, this.player.z, this.location);
+        const inSea = isInInfiniteSea(this.player.x, this.player.z, this.location);
 
-        if (isEmptyNatureStage()) {
-          this.currentRegion = 'meadow';
-          this.targetBgColor.setHex(NATURE_SKY_HEX);
-          this.targetFogColor.setHex(NATURE_FOG_HEX);
-        } else if (this.location === 'overworld') {
+        if (this.location === 'overworld') {
           const nextReg = detectRegionAt(this.player.x, this.player.z);
           if (nextReg !== this.currentRegion) {
             this.currentRegion = nextReg;
@@ -2154,9 +1947,8 @@ export class SiliconAgeEngine {
         const fog = this.scene.fog as THREE.Fog;
         fog.color.copy(this.sceneFogColor);
         // Clima de luz por bioma/interior, interpolado junto do céu/fog.
-        const lighting = isEmptyNatureStage()
-          ? { ...REGION_LIGHTING.meadow, fogNear: 55, fogFar: 210 }
-          : this.location !== 'overworld'
+        const lighting =
+          this.location !== 'overworld'
             ? REGION_LIGHTING.interior
             : inSea
               ? REGION_LIGHTING.sea
@@ -2223,19 +2015,7 @@ export class SiliconAgeEngine {
               1,
               this.camShakeTrauma + (this.player.attackCombo === 3 ? 0.34 : 0.16),
             );
-            if (isEmptyNatureStage()) {
-              const sx = this.player.x + Math.sin(this.player.facingAngle) * 1.35;
-              const sz = this.player.z + Math.cos(this.player.facingAngle) * 1.35;
-              this.spawnBurst(
-                sx,
-                this.player.y + 0.85,
-                sz,
-                5,
-                new THREE.Color(itemSpec.accentHex).getHex(),
-                3.4,
-                0.28,
-              );
-            } else if (this.location === 'overworld') {
+            if (this.location === 'overworld') {
               const combat = this.slimes.applyPlayerAttack(
                 this.player.x,
                 this.player.z,
@@ -2319,10 +2099,7 @@ export class SiliconAgeEngine {
             }
             // Vivos matáveis: NPC/personagem (qualquer location) e
             // criaturas/árvores vivas (overworld) também apanham.
-            // (Fora do estágio vazio; no campo não há vivos ainda.)
-            const npcCombat = isEmptyNatureStage()
-              ? { hits: 0, defeated: 0, hitPositions: [], drops: { gold: 0, meat: 0, xp: 0 }, defeatedNames: [], defeatedEntities: [] }
-              : this.npcs.applyPlayerAttack(
+            const npcCombat = this.npcs.applyPlayerAttack(
               this.player.x, this.player.z, this.player.facingAngle,
               itemSpec.damage, itemSpec.reach, this.location,
             );
@@ -2347,7 +2124,7 @@ export class SiliconAgeEngine {
                 })),
               );
             }
-            if (!isEmptyNatureStage() && this.location === 'overworld') {
+            if (this.location === 'overworld') {
               const alphaCombat = this.alphaWorld.applyPlayerAttack(
                 this.player.x, this.player.z, this.player.facingAngle,
                 itemSpec.damage, itemSpec.reach, this.mounted,
@@ -2387,9 +2164,7 @@ export class SiliconAgeEngine {
             }
             // Decoração (duração, não vida): ataque acerta no mundo
             // aberto e nos interiores — bancada, banco, árvore, pedra...
-            const decorCombat = isEmptyNatureStage()
-              ? { hits: 0, hitPositions: [], broken: [], drops: { madeira: 0, pedra: 0, cristal: 0, gold: 0, xp: 0 } }
-              : this.decorations.applyPlayerAttack(
+            const decorCombat = this.decorations.applyPlayerAttack(
               this.player.x, this.player.z, this.player.facingAngle,
               itemSpec.damage, itemSpec.reach, this.location,
             );
@@ -2430,7 +2205,7 @@ export class SiliconAgeEngine {
         // Camera damping
         this.cameraYaw = THREE.MathUtils.damp(this.cameraYaw, this.targetCameraYaw, 14, dt);
         this.cameraDist = THREE.MathUtils.damp(this.cameraDist, this.targetCameraDist, 9, dt);
-        this.cameraPitch = clampCameraPitch(THREE.MathUtils.damp(this.cameraPitch, clampCameraPitch(this.targetCameraPitch), 9, dt));
+        this.cameraPitch = THREE.MathUtils.damp(this.cameraPitch, this.targetCameraPitch, 9, dt);
         this.fpPitch = THREE.MathUtils.damp(this.fpPitch, this.targetFpPitch, 14, dt);
 
         this.camShakeTrauma = Math.max(0, this.camShakeTrauma - dt * 2.4);
@@ -2442,8 +2217,8 @@ export class SiliconAgeEngine {
           const eyeY = this.player.y + 1.56 + bobY;
           this._desiredCamPos.set(this.player.x, eyeY, this.player.z);
           if (shake > 0.001) {
-            this._desiredCamPos.x += Math.sin(this.elapsed * 61) * shake * 0.3;
-            this._desiredCamPos.y += Math.cos(this.elapsed * 53) * shake * 0.3;
+            this._desiredCamPos.x += (Math.random() - 0.5) * shake * 0.6;
+            this._desiredCamPos.y += (Math.random() - 0.5) * shake * 0.6;
           }
           const fwdX = -Math.sin(this.cameraYaw) * Math.cos(this.fpPitch);
           const fwdY = Math.sin(this.fpPitch);
@@ -2456,27 +2231,11 @@ export class SiliconAgeEngine {
           this.camera.position.copy(this._desiredCamPos);
           this.camera.lookAt(this._fpLookAt);
           this.camLookTarget.set(this.player.x, this.player.y + 1.35, this.player.z);
-    this.camVel.set(0, 0, 0);
         } else {
-          // Follow com mola criticamente amortecida + leve antecipação
-          // pela velocidade: personagem centralizado, sem jitter,
-          // sem balançar, independente da animação.
-          const lead = 0.1;
-          const [lookX, velX] = criticallyDamped(
-            this.camLookTarget.x, this.camVel.x,
-            this.player.x + this.player.vx * lead, 0.15, dt,
-          );
-          const [lookY, velY] = criticallyDamped(
-            this.camLookTarget.y, this.camVel.y,
-            this.player.y + 1.32, 0.2, dt,
-          );
-          const [lookZ, velZ] = criticallyDamped(
-            this.camLookTarget.z, this.camVel.z,
-            this.player.z + this.player.vz * lead, 0.15, dt,
-          );
+          const lookX = THREE.MathUtils.damp(this.camLookTarget.x, this.player.x, 11, dt);
+          const lookY = THREE.MathUtils.damp(this.camLookTarget.y, this.player.y + 1.32, 10, dt);
+          const lookZ = THREE.MathUtils.damp(this.camLookTarget.z, this.player.z, 11, dt);
           this.camLookTarget.set(lookX, lookY, lookZ);
-          this.camVel.set(velX, velY, velZ);
-    this.camVel.set(0, 0, 0);
 
           // In cozy interiors, clamp camera distance cleanly inside the room so back wall never clips!
           const effectiveDist =
@@ -2492,8 +2251,8 @@ export class SiliconAgeEngine {
             cz,
           );
           if (shake > 0.001) {
-            this._desiredCamPos.x += Math.sin(this.elapsed * 61) * shake * 0.5;
-            this._desiredCamPos.y += Math.cos(this.elapsed * 53) * shake * 0.5;
+            this._desiredCamPos.x += (Math.random() - 0.5) * shake;
+            this._desiredCamPos.y += (Math.random() - 0.5) * shake;
           }
           this.camera.position.copy(this._desiredCamPos);
           this.camera.lookAt(this.camLookTarget);
@@ -2502,11 +2261,8 @@ export class SiliconAgeEngine {
         this.keyLight.position.set(this.player.x + 20, this.player.y + 30, this.player.z + 18);
         this.keyLight.target.position.set(this.player.x, this.player.y, this.player.z);
 
-        this.localActor.setNameTagVisible(this.cameraMode !== 'first');
-        this.lastDirection = direction8WithHysteresis(
-          this.player.facingAngle, this.cameraYaw, this.lastDirection,
-        );
-        const topDown = false; // sprite sempre em pé (FireRed), nunca deitado
+        this.lastDirection = resolveSpriteDirection(this.player.facingAngle, this.cameraYaw);
+        const topDown = this.cameraMode === 'topdown';
         this.localActor.update(
           this.player,
           this.lastDirection,
@@ -2516,27 +2272,24 @@ export class SiliconAgeEngine {
           this.cameraMode !== 'first',
           {
             topDown,
-            dt,
             fallT: this.deathFallT,
             flash: Date.now() - this.lastDamageAtMs < 180,
           },
         );
 
         let contactDamage = 0;
-        if (!isEmptyNatureStage()) {
-          if (this.location === 'overworld') {
-            contactDamage += this.slimes.update(
-              dt, this.elapsed, this.camera, this.player, topDown,
-            ).damageToPlayer;
-          }
-          contactDamage += this.alphaWorld.update(
-            dt, this.elapsed, this.camera, this.location, this.player, this.mounted, topDown,
+        if (this.location === 'overworld') {
+          contactDamage += this.slimes.update(
+            dt, this.elapsed, this.camera, this.player, topDown,
           ).damageToPlayer;
-          contactDamage += this.npcs.update(
-            dt, this.elapsed, this.camera, this.location, this.player, topDown,
-          ).damageToPlayer;
-          this.decorations.update(dt, this.camera, this.location, topDown);
         }
+        contactDamage += this.alphaWorld.update(
+          dt, this.elapsed, this.camera, this.location, this.player, this.mounted, topDown,
+        ).damageToPlayer;
+        contactDamage += this.npcs.update(
+          dt, this.elapsed, this.camera, this.location, this.player, topDown,
+        ).damageToPlayer;
+        this.decorations.update(dt, this.camera, this.location, topDown);
         if (contactDamage > 0) this.damagePlayer(contactDamage);
         this.updateRemoteActors(dt);
         this.updateProximityPrompts();
@@ -2554,12 +2307,6 @@ export class SiliconAgeEngine {
       if (this.hudEmitAccum >= emitInterval) {
         this.hudEmitAccum = 0;
         this.emitHud();
-      }
-    } else {
-      // Pausado: placas de nome fora da tela (nada vazando no menu).
-      this.localActor.setNameTagVisible(false);
-      for (const entry of this.remoteActors.values()) {
-        entry.actor.setNameTagVisible(false);
       }
     }
 
@@ -2603,7 +2350,6 @@ export class SiliconAgeEngine {
     this.particleGeo.dispose();
     this.particleMat.dispose();
     this.localActor.dispose();
-    this.natureGround?.dispose();
     this.npcs.dispose();
     this.worldContent.dispose();
     this.alphaWorld.dispose();

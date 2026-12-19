@@ -4,7 +4,7 @@ import equipmentSheet from '../assets/images/grande/equipment';
 import establishmentsSheet from '../assets/images/grande/establishments';
 import groundSheet from '../assets/images/grande/ground';
 import npcsSheet from '../assets/images/grande/npcs';
-import baseHorizonteSheet from '../assets/images/grande/basehorizonte';
+import player8dirSheet from '../assets/images/grande/player8dir';
 import propsSheet from '../assets/images/grande/props';
 import slimesSheet from '../assets/images/grande/slimes';
 import vehiclesSheet from '../assets/images/grande/vehicles';
@@ -242,36 +242,20 @@ const SHEET_DATA_URIS: Record<string, string> = {
   establishments: establishmentsSheet,
   ground: groundSheet,
   npcs: npcsSheet,
-  basehorizonte: baseHorizonteSheet,
+  player8dir: player8dirSheet,
   props: propsSheet,
   slimes: slimesSheet,
   vehicles: vehiclesSheet,
   weapons: weaponsSheet,
 };
 
-/**
- * Sheets fora do bundle principal: só baixam quando alguém pede o sprite
- * (camisa/calça é camada de roupa futura; o jogável é a base sem nada).
- */
-const LAZY_SHEETS: Record<string, () => Promise<{ default: string }>> = {
-  playerbase: () => import('../assets/images/grande/playerbase'),
-  basemanequim: () => import('../assets/images/grande/basemanequim'),
-  // Top-down FireRed guardado, sem usar (câmera é horizonte sempre).
-  basefirered: () => import('../assets/images/grande/basefirered'),
-};
-
 function sheetImage(sheet: string): HTMLImageElement | null {
+  const src = SHEET_DATA_URIS[sheet] ?? sheet;
   const cached = sheetImages.get(sheet);
   if (cached instanceof HTMLImageElement) return cached;
   if (cached) return null;
   sheetImages.set(sheet, 'loading');
-  const load = async (): Promise<string> => {
-    const lazy = LAZY_SHEETS[sheet];
-    if (lazy) return (await lazy()).default;
-    return SHEET_DATA_URIS[sheet] ?? sheet;
-  };
-  load()
-    .then((src) => loadImageElement(src))
+  loadImageElement(src)
     .then((img) => {
       sheetImages.set(sheet, img);
       for (const cb of [...readyListeners]) cb();
@@ -330,7 +314,7 @@ export function spriteCanvasFor(
   return spriteCanvasForRef(spriteRefFor(entry, dir, topDown), size);
 }
 
-/** Frames de caminhada 1x3 da base sem nada jogável (oeste com flipX). */
+/** Frames de caminhada do player capa-vermelha, se o manifesto trouxer. */
 export function playerWalkFrames(dir: Direction8): SpriteRef[] | null {
   const frames = (catalog as AnyRecord).PLAYER_WALK_FRAMES as
     | Partial<Record<Direction8, SpriteRef[]>>
@@ -347,12 +331,7 @@ export function playerWalkFrames(dir: Direction8): SpriteRef[] | null {
 }
 
 export function playerAsset(): AssetEntry | null {
-  return resolveAsset(['player.base-sem-nada'], 'player');
-}
-
-/** Base sem nada (manequim jogável e base do criador em camadas). */
-export function baseMannequinAsset(): AssetEntry | null {
-  return assetById('player.base-sem-nada');
+  return resolveAsset(['player.capa-vermelha'], 'player');
 }
 
 const NPC_CANDIDATES: Record<string, string[]> = {

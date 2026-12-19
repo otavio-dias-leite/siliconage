@@ -11,7 +11,6 @@ import type { AlphaCreationChoices } from './components/SchoolPicker';
 import { NpcDialogueModal } from './components/NpcDialogueModal';
 import { OptionsModal } from './components/OptionsModal';
 import { TitleScreen } from './components/TitleScreen';
-import { SaButton, SaPanel, SaTitle } from './components/ui';
 import { WorldChat } from './components/WorldChat';
 import { WorldMapScreen } from './components/WorldMapScreen';
 import {
@@ -41,9 +40,9 @@ import { PRESENCE_CLAIM_TIMEOUT_MS, resolveCharacterId, shouldPublishPresenceHea
 import { characterSlotsLoadErrorMessage } from './game/CharacterSlots';
 import { subscribeFirebasePersonas, type FirebasePersonaPreset } from './game/FirebasePersonas';
 import { REGIONS } from './game/WorldRegions';
-import { isEmptyNatureStage } from './game/WorldStage';
 import type {
   ArmorId,
+  CameraMode,
   CharacterSlotData,
   EyeTone,
   GamePhase,
@@ -98,7 +97,7 @@ const INITIAL_HUD: HudState = {
   pointerLocked: false,
   animState: 'idle',
   direction: 'S',
-  cameraMode: 'horizon',
+  cameraMode: 'third',
   armorId: 'none',
   weaponId: 'gothic_sword',
   ownedItems: ['none', 'gothic_sword'],
@@ -150,12 +149,11 @@ export default function App() {
   const [phase, setPhaseState] = useState<GamePhase>('title');
   const [optionsOpen, setOptionsOpen] = useState(false);
   const [adminOpen, setAdminOpen] = useState(false);
+  const [mouseSensitivity, setMouseSensitivity] = useState(1.0);
 
   const [user, setUser] = useState<User | null>(null);
   const [guestMode, setGuestMode] = useState(false);
   const [slots, setSlots] = useState<Array<CharacterSlotData | null>>([null, null, null, null]);
-  // Último slot jogado: sair p/ seleção volta nele, não reseta p/ o 1.
-  const [lastSlotIndex, setLastSlotIndex] = useState(0);
   const [slotsLoading, setSlotsLoading] = useState(false);
   const [slotsLoadError, setSlotsLoadError] = useState<string | null>(null);
   const [activeSlot, setActiveSlot] = useState<CharacterSlotData | null>(null);
@@ -163,14 +161,6 @@ export default function App() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [enteringWorld, setEnteringWorld] = useState(false);
   const [entryError, setEntryError] = useState<string | null>(null);
-
-  // Aviso de entrada some sozinho (e tem botão de fechar): nunca fica
-  // pendurado sobre a seleção por minutos.
-  useEffect(() => {
-    if (!entryError) return;
-    const t = window.setTimeout(() => setEntryError(null), 7000);
-    return () => window.clearTimeout(t);
-  }, [entryError]);
 
   const userRef = useRef<User | null>(null);
   const guestRef = useRef(false);
@@ -208,28 +198,17 @@ export default function App() {
     setEnteringWorld(true);
     setEntryError(null);
     try {
-      // Lease obsoleto (sessão anterior / instância em memória divergente)
-      // expira em 5s: tenta de novo por ~9s antes de bloquear a entrada.
-      const deadline = Date.now() + 9000;
-      for (;;) {
-        try {
-          await withTimeout(
-            publishWorldPresence(uid, resolveCharacterId(slot.characterId), {
-              characterName: slot.name, region: slot.region, location,
-              x: slot.posX, y: slot.posY, z: slot.posZ, facingAngle: 0, animState: 'idle',
-              armorId: slot.armorId, weaponId: slot.weaponId,
-              hairTone: slot.hairTone, eyeTone: slot.eyeTone,
-            }),
-            PRESENCE_CLAIM_TIMEOUT_MS,
-            'A conexão com o mundo demorou demais. Verifique sua internet e tente entrar novamente.',
-          );
-          return true;
-        } catch (err) {
-          const msg = err instanceof Error ? err.message : '';
-          if (!msg.includes('já está em uso') || Date.now() >= deadline) throw err;
-          await new Promise((r) => setTimeout(r, 1200));
-        }
-      }
+      await withTimeout(
+        publishWorldPresence(uid, resolveCharacterId(slot.characterId), {
+          characterName: slot.name, region: slot.region, location,
+          x: slot.posX, y: slot.posY, z: slot.posZ, facingAngle: 0, animState: 'idle',
+          armorId: slot.armorId, weaponId: slot.weaponId,
+          hairTone: slot.hairTone, eyeTone: slot.eyeTone,
+        }),
+        PRESENCE_CLAIM_TIMEOUT_MS,
+        'A conexão com o mundo demorou demais. Verifique sua internet e tente entrar novamente.',
+      );
+      return true;
     } catch (error) {
       console.error('Could not claim character presence:', error);
       setEntryError(error instanceof Error ? error.message : 'Não foi possível conectar este personagem. Tente novamente.');
@@ -316,7 +295,7 @@ export default function App() {
       },
       {
         onProgressChange: (snap) => persistProgress(snap),
-        onOpenWorldMap: () => { if (!isEmptyNatureStage()) setPhase('worldmap'); },
+        onOpenWorldMap: () => setPhase('worldmap'),
         onSlimesChanged: (slimes) => handleSlimesChanged(slimes),
         onWorldImpact: (impact) => handleWorldImpact(impact),
       },
@@ -594,12 +573,7 @@ export default function App() {
       saveLocalSlots(nextSlots);
     }
 
-    if (isEmptyNatureStage()) {
-      // Jogar = campo plano de natureza. Sem mapa/veículo neste estágio.
-      await handleContinueCharacter(newSlot);
-    } else {
-      setPhase('worldmap');
-    }
+    setPhase('worldmap');
   };
 
   const handleContinueCharacter = async (rawSlot: CharacterSlotData) => {
@@ -617,16 +591,11 @@ export default function App() {
     }
     presenceConflictRef.current = false;
     setActiveSlot(slot);
-    setLastSlotIndex(slot.slotIndex);
     engineRef.current?.loadCharacterIntoWorld(slot, false);
     publishJoinArrival(slot);
   };
 
   const handleOpenMapForSlot = (slot: CharacterSlotData) => {
-    if (isEmptyNatureStage()) {
-      void handleContinueCharacter(slot);
-      return;
-    }
     setActiveSlot({ ...slot, characterId: resolveCharacterId(slot.characterId) });
     setPhase('worldmap');
   };
@@ -683,6 +652,15 @@ export default function App() {
     engineRef.current?.setEquipment(armorId, weaponId);
   };
 
+  const handleSetCameraMode = (mode: CameraMode) => {
+    engineRef.current?.setCameraMode(mode);
+  };
+
+  const handleChangeSensitivity = (val: number) => {
+    setMouseSensitivity(val);
+    engineRef.current?.setMouseSensitivity(val);
+  };
+
   // Leaving a persona releases its Vercel presence lease before showing character selection.
   const handleLeavePersona = async (destination: 'characters' | 'title' = 'characters') => {
     const slot = activeSlotRef.current;
@@ -719,17 +697,9 @@ export default function App() {
       {entryError && (
         <div
           role="alert"
-          className="fixed bottom-24 left-1/2 z-50 flex w-[min(92vw,34rem)] -translate-x-1/2 items-start gap-3 rounded-2xl border border-red-500/60 bg-red-950/95 px-4 py-3 text-left text-[13px] font-semibold leading-snug text-red-100 shadow-2xl"
+          className="fixed left-1/2 top-16 z-50 w-[min(92vw,34rem)] -translate-x-1/2 rounded bg-red-950/95 px-4 py-3 text-center text-xs font-bold text-red-100 shadow"
         >
-          <span className="flex-1">{entryError}</span>
-          <button
-            type="button"
-            aria-label="Fechar aviso"
-            onClick={() => setEntryError(null)}
-            className="shrink-0 cursor-pointer rounded-lg bg-red-900/80 px-2 py-0.5 text-sm font-extrabold text-red-100 hover:bg-red-800"
-          >
-            ×
-          </button>
+          {entryError}
         </div>
       )}
       {saveError && (
@@ -771,7 +741,6 @@ export default function App() {
           isOnline={Boolean(user && !guestMode)}
           onBack={() => setPhase('title')}
           enteringWorld={enteringWorld}
-          initialSlotIndex={lastSlotIndex}
           onContinueCharacter={handleContinueCharacter}
           onCreateCharacter={handleCreateCharacter}
           onOpenWorldMapForSlot={handleOpenMapForSlot}
@@ -792,7 +761,7 @@ export default function App() {
       {phase === 'playing' && (
         <>
           <FirstPersonWeaponOverlay
-            visible={false}
+            visible={hud.cameraMode === 'first'}
             weaponId={hud.weaponId}
             isMoving={hud.isMoving}
             attackProgress={hud.attackProgress}
@@ -805,22 +774,21 @@ export default function App() {
               armorId: hud.armorId,
               weaponId: hud.weaponId,
             }}
+            onSetCameraMode={handleSetCameraMode}
             onSetEquipment={handleSetEquipment}
             onInteractNearby={() => engineRef.current?.interactNearby()}
             onOpenWorldMap={() => setPhase('worldmap')}
             onTogglePause={() => engineRef.current?.togglePause()}
             onToggleMute={() => engineRef.current?.toggleMute()}
+            onRequestMouseLock={() => engineRef.current?.requestMouseLock()}
             onTouchMove={(x, z, s) => engineRef.current?.setTouchMove(x, z, s)}
             onTouchJump={(p) => engineRef.current?.triggerTouchJump(p)}
             onTouchDash={() => engineRef.current?.triggerTouchDash()}
             onTouchAttack={() => engineRef.current?.triggerTouchAttack()}
             onEatMeat={() => engineRef.current?.eatMeatFromPocket()}
           />
-          {/* Federação continua rodando; o chip sai da tela no campo vazio. */}
-          <div className={isEmptyNatureStage() ? 'hidden' : undefined}>
-            <FederationBadge region={hud.region} characterId={activeSlot?.characterId ?? null}
-              characterName={hud.characterName} x={hud.playerX} z={hud.playerZ} />
-          </div>
+          <FederationBadge region={hud.region} characterId={activeSlot?.characterId ?? null}
+            characterName={hud.characterName} x={hud.playerX} z={hud.playerZ} />
           <WorldChat
             uid={user && !guestMode ? user.uid : null}
             characterId={activeSlot?.characterId ?? null}
@@ -854,30 +822,56 @@ export default function App() {
 
       {phase === 'paused' && (
         <div
-          className="sa-backdrop fixed inset-0 z-40 flex items-center justify-center p-4"
+          className="fixed inset-0 z-40 flex items-center justify-center bg-black/60 p-4"
           role="dialog"
           aria-modal="true"
           aria-label="Jogo Pausado"
         >
-          <SaPanel className="w-full max-w-xs text-center">
-            <SaTitle>Pausado</SaTitle>
+          <div className="ink-panel w-full max-w-xs rounded-xl p-6 text-center text-stone-100">
+            <h2 className="text-xl font-extrabold uppercase tracking-wider text-white">
+              Pausado
+            </h2>
+            <p className="mt-1 text-xs text-stone-400">
+              {hud.characterName} · {hud.locationLabel}
+            </p>
             <div className="mt-5 flex flex-col gap-2.5">
-              <SaButton
+              <button
                 type="button"
                 onClick={() => setPhase('playing')}
-                variant="primary" className="w-full">Continuar</SaButton>
-              <SaButton
+                className="ink-cta cursor-pointer py-2.5 rounded text-sm font-extrabold uppercase text-white"
+              >
+                Continuar
+              </button>
+              <button
+                type="button"
+                onClick={() => setPhase('worldmap')}
+                className="ink-button cursor-pointer py-2.5 rounded text-xs font-bold uppercase text-amber-200"
+              >
+                Mapa do Mundo
+              </button>
+              <button
                 type="button"
                 onClick={() => setOptionsOpen(true)}
-                className="w-full">Opções</SaButton>
-              <SaButton className="w-full" onClick={() => { void handleLeavePersona('characters'); }}>
+                className="ink-button cursor-pointer py-2.5 rounded text-xs font-bold uppercase text-stone-200"
+              >
+                Opções
+              </button>
+              <button
+                type="button"
+                onClick={() => { void handleLeavePersona('characters'); }}
+                className="ink-button cursor-pointer py-2.5 rounded text-xs font-bold uppercase text-stone-300"
+              >
                 Trocar Personagem
-              </SaButton>
-              <SaButton className="w-full" onClick={() => { void handleLeavePersona('title'); }}>
+              </button>
+              <button
+                type="button"
+                onClick={() => { void handleLeavePersona('title'); }}
+                className="ink-button cursor-pointer py-2.5 rounded text-xs font-bold uppercase text-red-300"
+              >
                 Menu Inicial
-              </SaButton>
+              </button>
             </div>
-          </SaPanel>
+          </div>
         </div>
       )}
 
@@ -886,10 +880,19 @@ export default function App() {
           className="fixed inset-0 z-40 flex items-center justify-center bg-[#121018]/95 p-6"
           data-testid="exited-screen"
         >
-          <SaPanel className="w-full max-w-sm text-center">
-            <SaTitle>Silicon Age</SaTitle>
-            <SaButton variant="primary" className="mt-5 w-full" onClick={() => setPhase('title')}>Voltar</SaButton>
-          </SaPanel>
+          <div className="ink-panel max-w-sm w-full rounded-xl p-7 text-center text-stone-100">
+            <h2 className="text-2xl font-extrabold text-white">Sessão Encerrada</h2>
+            <p className="mt-2 text-xs text-stone-300">
+              Seu progresso foi salvo com segurança. Você pode fechar esta aba ou retornar ao mundo quando quiser.
+            </p>
+            <button
+              type="button"
+              onClick={() => setPhase('title')}
+              className="ink-cta mt-6 cursor-pointer px-6 py-3 rounded text-xs font-extrabold uppercase tracking-wider text-white"
+            >
+              Voltar ao Início
+            </button>
+          </div>
         </div>
       )}
 
@@ -898,9 +901,13 @@ export default function App() {
       <OptionsModal
         open={optionsOpen}
         muted={hud.muted}
-        accountEmail={user?.email || (guestMode ? 'Visitante' : null)}
+        mouseSensitivity={mouseSensitivity}
+        cameraMode={hud.cameraMode}
+        accountEmail={user?.email || (guestMode ? 'Modo Visitante (Local)' : null)}
         onClose={() => setOptionsOpen(false)}
         onToggleMute={() => engineRef.current?.toggleMute()}
+        onChangeSensitivity={handleChangeSensitivity}
+        onChangeCameraMode={handleSetCameraMode}
         onSignOut={handleSignOut}
       />
     </div>

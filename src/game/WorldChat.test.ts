@@ -6,7 +6,6 @@ import {
   CHAT_MAX_TEXT_LENGTH,
   canSendChat,
   filterChatMessages,
-  mergeChatMessages,
   sanitizeChatText,
   validateChatMessage,
   type WorldChatMessage,
@@ -70,21 +69,4 @@ test('history is oldest-first and capped at the limit', () => {
   assert.equal(visible.length, CHAT_HISTORY_LIMIT);
   assert.equal(visible[0].id, 'm10');
   assert.equal(visible[visible.length - 1].id, `m${CHAT_HISTORY_LIMIT + 9}`);
-});
-
-test('merge never deletes a seen message when a snapshot diverges', () => {
-  const seen = [msg({ id: 'a', createdAtMs: 1 }), msg({ id: 'b', createdAtMs: 2 })];
-  // Snapshot from another serverless instance: only the first message.
-  assert.deepEqual(mergeChatMessages(seen, [seen[0]]).map((m) => m.id), ['a', 'b']);
-  // Empty snapshot (fresh instance) keeps everything.
-  assert.deepEqual(mergeChatMessages(seen, []).map((m) => m.id), ['a', 'b']);
-});
-
-test('merge confirms the optimistic echo instead of duplicating it', () => {
-  const optimistic = msg({ id: 'c1', createdAtMs: 5, pending: true });
-  const confirmed = msg({ id: 'c1', createdAtMs: 6 });
-  const merged = mergeChatMessages([optimistic], [confirmed]);
-  assert.equal(merged.length, 1);
-  assert.equal(merged[0].pending, false);
-  assert.equal(merged[0].createdAtMs, 6);
 });
