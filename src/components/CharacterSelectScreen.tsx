@@ -28,6 +28,7 @@ interface CharacterSelectScreenProps {
   accountLabel: string;
   isOnline: boolean;
   onBack: () => void;
+  enteringWorld?: boolean;
   onContinueCharacter: (slot: CharacterSlotData) => void;
   onCreateCharacter: (
     slotIndex: number,
@@ -121,6 +122,7 @@ export function CharacterSelectScreen({
   accountLabel,
   isOnline,
   onBack,
+  enteringWorld = false,
   onContinueCharacter,
   onCreateCharacter,
   onOpenWorldMapForSlot,
@@ -251,11 +253,12 @@ export function CharacterSelectScreen({
                 <div className="mt-5 flex flex-col gap-2.5">
                   <button
                     type="button"
+                    disabled={enteringWorld}
                     onClick={() => onContinueCharacter(activeSlot)}
-                    className="ink-cta cursor-pointer flex items-center justify-center gap-2 px-4 py-3 rounded text-sm font-extrabold uppercase tracking-wider text-white"
+                    className="ink-cta cursor-pointer flex items-center justify-center gap-2 px-4 py-3 rounded text-sm font-extrabold uppercase tracking-wider text-white disabled:cursor-wait disabled:opacity-60"
                   >
                     <Play className="w-4 h-4 fill-current" />
-                    Continuar Aventura
+                    {enteringWorld ? 'Conectando ao mundo…' : 'Continuar Aventura'}
                   </button>
 
                   <div className="grid grid-cols-2 gap-2">
