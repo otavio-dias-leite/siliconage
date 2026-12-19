@@ -13,10 +13,12 @@ import type { ChibiAnimState, PlayerState } from './types';
  * ataque, pouso). O rigidbody (Rigidbody3D + ChibiPhysics) move o corpo;
  * a animação só lê estado/velocidade; a câmera é independente dos dois.
  *
- * A base é o manequim aprovado: careca, sem olhos/boca/nariz/cabelo,
- * regata e shorts cinza, descalço. Camadas futuras (olhos, boca, cabelo,
- * pele, roupas, armadura, capa, item de mão) entram como meshes presos
- * aos ossos, sem refazer a base.
+ * Visual: low poly de silhueta limpa com smooth shading (normais suaves,
+ * flatShading desligado — nenhum vértice/faceta aparente), textura de
+ * avatar desenhada em canvas (cabelo preto, boné, óculos, olhos e boca
+ * no estilo do avatar do Otávio) e roupas simples de pano (camisa clara
+ * com faixa vermelha, calça marrom, tênis). Camadas futuras (armadura,
+ * capa, item de mão) entram como meshes presos aos ossos.
  *
  * Asset externo: quando o Krea liberar 3D no plano (hoje exige Basic),
  * gerar a base (Tripo P2, quad pronta p/ rig) e apontar CHIBI_3D_GLB_URL
@@ -57,8 +59,104 @@ export function walkPose(phase: number): WalkPose {
 }
 
 const SKIN = 0xf2c9a8;
-const TANK = 0xb9bdc4;
-const SHORTS = 0x7d828c;
+
+/** Material low poly liso: smooth shading, sem facetas aparentes. */
+function smoothMat(opts: THREE.MeshStandardMaterialParameters): THREE.MeshStandardMaterial {
+  return new THREE.MeshStandardMaterial({ roughness: 0.8, metalness: 0, flatShading: false, ...opts });
+}
+
+function canvasTexture(w: number, h: number, draw: (c: CanvasRenderingContext2D) => void): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = w; canvas.height = h;
+  const ctx = canvas.getContext('2d')!;
+  draw(ctx);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Textura de avatar para a esfera da cabeça (UV da SphereGeometry:
+ * a frente +Z fica em u=0.25). Cabelo preto bagunçado, boné preto/vermelho,
+ * óculos, olhos, sobrancelhas, boca e bochechas — estilo do avatar dele.
+ */
+export function makeAvatarFaceTexture(): THREE.CanvasTexture {
+  return canvasTexture(1024, 512, (c) => {
+    c.fillStyle = '#f2c9a8'; c.fillRect(0, 0, 1024, 512);
+    // Cabelo: cobre o topo e desce atrás/laterais, franja na frente.
+    c.fillStyle = '#191919';
+    c.fillRect(0, 0, 1024, 150);
+    c.beginPath(); c.ellipse(512, 150, 512, 90, 0, 0, Math.PI); c.fill();
+    const fx = 256; // centro do rosto (u=0.25)
+    // Franja bagunçada.
+    c.beginPath();
+    c.moveTo(fx - 190, 120);
+    for (let i = 0; i <= 8; i++) c.lineTo(fx - 190 + i * 47.5, 175 + (i % 2 ? 42 : 0));
+    c.lineTo(fx + 190, 110); c.closePath(); c.fill();
+    // Boné: copa preta + aba vermelha para frente.
+    c.fillStyle = '#101014';
+    c.beginPath(); c.ellipse(fx, 118, 205, 105, 0, Math.PI, 0); c.fill();
+    c.fillStyle = '#c42333';
+    c.beginPath(); c.ellipse(fx, 128, 225, 34, 0, 0, Math.PI); c.fill();
+    c.fillRect(fx - 225, 112, 450, 16);
+    // Sobrancelhas.
+    c.strokeStyle = '#191919'; c.lineWidth = 11; c.lineCap = 'round';
+    c.beginPath(); c.moveTo(fx - 118, 248); c.quadraticCurveTo(fx - 72, 234, fx - 28, 246); c.stroke();
+    c.beginPath(); c.moveTo(fx + 28, 246); c.quadraticCurveTo(fx + 72, 234, fx + 118, 248); c.stroke();
+    // Olhos.
+    for (const s of [-1, 1]) {
+      c.fillStyle = '#ffffff';
+      c.beginPath(); c.ellipse(fx + 74 * s, 282, 34, 40, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#2a1a12';
+      c.beginPath(); c.ellipse(fx + 74 * s, 288, 17, 24, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = '#ffffff';
+      c.beginPath(); c.arc(fx + 68 * s, 278, 6, 0, Math.PI * 2); c.fill();
+    }
+    // Óculos pretos.
+    c.strokeStyle = '#101014'; c.lineWidth = 13;
+    for (const s of [-1, 1]) {
+      c.beginPath();
+      c.roundRect(fx + 74 * s - 56, 238, 112, 92, 26); c.stroke();
+    }
+    c.beginPath(); c.moveTo(fx - 18, 268); c.lineTo(fx + 18, 268); c.stroke();
+    c.beginPath(); c.moveTo(fx - 130, 262); c.lineTo(fx - 205, 248); c.stroke();
+    c.beginPath(); c.moveTo(fx + 130, 262); c.lineTo(fx + 205, 248); c.stroke();
+    // Nariz, boca sorrindo, bochechas.
+    c.strokeStyle = '#c98d64'; c.lineWidth = 8;
+    c.beginPath(); c.moveTo(fx, 318); c.quadraticCurveTo(fx + 10, 338, fx, 346); c.stroke();
+    c.strokeStyle = '#8a4a3a'; c.lineWidth = 11;
+    c.beginPath(); c.arc(fx, 356, 44, 0.15 * Math.PI, 0.85 * Math.PI); c.stroke();
+    c.fillStyle = 'rgba(232,130,110,0.45)';
+    for (const s of [-1, 1]) { c.beginPath(); c.ellipse(fx + 132 * s, 348, 30, 17, 0, 0, Math.PI * 2); c.fill(); }
+  });
+}
+
+/** Camisa simples de pano: clara, faixa vermelha e bolso. */
+export function makeShirtTexture(): THREE.CanvasTexture {
+  return canvasTexture(512, 512, (c) => {
+    c.fillStyle = '#f3ead9'; c.fillRect(0, 0, 512, 512);
+    c.fillStyle = 'rgba(0,0,0,0.05)';
+    for (let y = 0; y < 512; y += 6) c.fillRect(0, y, 512, 2);
+    c.fillStyle = '#c42333'; c.fillRect(0, 330, 512, 44);
+    c.fillStyle = '#101014'; c.fillRect(0, 374, 512, 12);
+    // Bolso no peito (frente u=0.25).
+    c.fillStyle = '#e7dcc4'; c.fillRect(88, 205, 80, 76);
+    c.strokeStyle = '#c9b995'; c.lineWidth = 5; c.strokeRect(88, 205, 80, 76);
+    c.fillStyle = '#c42333'; c.fillRect(88, 205, 80, 16);
+  });
+}
+
+/** Calça simples de pano marrom com costura. */
+export function makePantsTexture(): THREE.CanvasTexture {
+  return canvasTexture(512, 512, (c) => {
+    c.fillStyle = '#6e5138'; c.fillRect(0, 0, 512, 512);
+    c.fillStyle = 'rgba(0,0,0,0.07)';
+    for (let x = 0; x < 512; x += 6) c.fillRect(x, 0, 2, 512);
+    c.fillStyle = '#543d2a'; c.fillRect(0, 0, 512, 54);
+    c.fillStyle = '#c9a86a'; c.fillRect(0, 54, 512, 8);
+  });
+}
 
 function part(
   geo: THREE.BufferGeometry,
@@ -79,36 +177,35 @@ interface Limb {
   end: THREE.Group;    // mão / tornozelo
 }
 
-function buildArm(side: 1 | -1, skin: THREE.Material): Limb {
+function buildArm(side: 1 | -1, skin: THREE.Material, shirt: THREE.Material): Limb {
   const root = new THREE.Group();
   root.position.set(0.34 * side, 0.22, 0);
-  const upper = part(new THREE.CapsuleGeometry(0.105, 0.2, 6, 12), skin, 0.05 * side, -0.17, 0);
+  const upper = part(new THREE.CapsuleGeometry(0.115, 0.18, 4, 10), shirt, 0.05 * side, -0.16, 0); // manga da camisa
   root.add(upper);
   const mid = new THREE.Group();
   mid.position.set(0.07 * side, -0.34, 0);
-  mid.add(part(new THREE.CapsuleGeometry(0.09, 0.16, 6, 12), skin, 0, -0.14, 0));
+  mid.add(part(new THREE.CapsuleGeometry(0.09, 0.16, 4, 10), skin, 0, -0.14, 0));
   const end = new THREE.Group();
   end.position.set(0, -0.3, 0);
-  end.add(part(new THREE.SphereGeometry(0.11, 14, 12), skin, 0, -0.05, 0.01, 0.9, 1.05, 0.95));
+  end.add(part(new THREE.SphereGeometry(0.11, 12, 10), skin, 0, -0.05, 0.01, 0.9, 1.05, 0.95));
   mid.add(end);
   root.add(mid);
   root.rotation.z = 0.16 * side;
   return { root, mid, end };
 }
 
-function buildLeg(side: 1 | -1, skin: THREE.Material, shorts: THREE.Material): Limb {
+function buildLeg(side: 1 | -1, pants: THREE.Material, shoe: THREE.Material): Limb {
   const root = new THREE.Group();
   root.position.set(0.16 * side, -0.05, 0);
-  // Coxa: metade shorts, metade pele.
-  root.add(part(new THREE.CapsuleGeometry(0.145, 0.12, 6, 12), shorts, 0, -0.12, 0));
-  root.add(part(new THREE.CapsuleGeometry(0.115, 0.1, 6, 12), skin, 0, -0.27, 0));
+  // Calça simples cobrindo a perna inteira.
+  root.add(part(new THREE.CapsuleGeometry(0.145, 0.16, 4, 10), pants, 0, -0.16, 0));
   const mid = new THREE.Group();
   mid.position.set(0, -0.36, 0);
-  mid.add(part(new THREE.CapsuleGeometry(0.095, 0.12, 6, 12), skin, 0, -0.13, 0));
+  mid.add(part(new THREE.CapsuleGeometry(0.105, 0.14, 4, 10), pants, 0, -0.13, 0));
   const end = new THREE.Group();
   end.position.set(0, -0.3, 0);
-  // Pé descalço apontando para frente (+Z).
-  end.add(part(new THREE.SphereGeometry(0.11, 14, 12), skin, 0, -0.045, 0.07, 0.85, 0.55, 1.5));
+  // Tênis simples apontando para frente (+Z).
+  end.add(part(new THREE.SphereGeometry(0.115, 12, 10), shoe, 0, -0.045, 0.07, 0.88, 0.55, 1.55));
   mid.add(end);
   root.add(mid);
   return { root, mid, end };
@@ -130,10 +227,16 @@ export function createChibi3DActor(
   shadowMesh.renderOrder = 1;
   group.add(shadowMesh);
 
-  const skin = new THREE.MeshStandardMaterial({ color: SKIN, roughness: 0.65 });
-  const tank = new THREE.MeshStandardMaterial({ color: TANK, roughness: 0.85 });
-  const shorts = new THREE.MeshStandardMaterial({ color: SHORTS, roughness: 0.85 });
-  const materials = [skin, tank, shorts];
+  const faceTex = makeAvatarFaceTexture();
+  const shirtTex = makeShirtTexture();
+  const pantsTex = makePantsTexture();
+  const skin = smoothMat({ color: SKIN, roughness: 0.6 });
+  const face = smoothMat({ map: faceTex, roughness: 0.6 });
+  const shirt = smoothMat({ map: shirtTex, roughness: 0.9 });
+  const pants = smoothMat({ map: pantsTex, roughness: 0.9 });
+  const shoe = smoothMat({ color: 0x22242a, roughness: 0.7 });
+  const materials = [skin, face, shirt, pants, shoe];
+  const textures = [faceTex, shirtTex, pantsTex];
 
   // Rig: root -> hips -> spine -> chest -> neck -> head; membros nos pivôs.
   const root = new THREE.Group();
@@ -141,7 +244,7 @@ export function createChibi3DActor(
   const hips = new THREE.Group();
   hips.position.y = 0.72;
   root.add(hips);
-  hips.add(part(new THREE.SphereGeometry(0.3, 18, 14), shorts, 0, -0.02, 0, 1.05, 0.78, 0.88));
+  hips.add(part(new THREE.SphereGeometry(0.3, 16, 12), pants, 0, -0.02, 0, 1.05, 0.78, 0.88));
 
   const spine = new THREE.Group();
   spine.position.y = 0.14;
@@ -149,27 +252,27 @@ export function createChibi3DActor(
   const chest = new THREE.Group();
   chest.position.y = 0.16;
   spine.add(chest);
-  // Torso regata: barriga redondinha chibi.
-  chest.add(part(new THREE.SphereGeometry(0.34, 20, 16), tank, 0, 0.1, 0, 1.0, 1.12, 0.86));
-  chest.add(part(new THREE.SphereGeometry(0.3, 18, 14), tank, 0, -0.16, 0.02, 0.95, 0.8, 0.82));
+  // Torso com camisa simples: barriga redondinha chibi.
+  chest.add(part(new THREE.SphereGeometry(0.34, 18, 14), shirt, 0, 0.1, 0, 1.0, 1.12, 0.86));
+  chest.add(part(new THREE.SphereGeometry(0.3, 16, 12), shirt, 0, -0.16, 0.02, 0.95, 0.8, 0.82));
 
   const neck = new THREE.Group();
   neck.position.y = 0.42;
   chest.add(neck);
-  neck.add(part(new THREE.CylinderGeometry(0.11, 0.13, 0.16, 12), skin, 0, 0.02, 0));
+  neck.add(part(new THREE.CylinderGeometry(0.11, 0.13, 0.16, 10), skin, 0, 0.02, 0));
   const head = new THREE.Group();
   head.position.y = 0.14;
   neck.add(head);
-  // Cabeça enorme SD, careca e sem rosto (base sem nada).
-  head.add(part(new THREE.SphereGeometry(0.62, 28, 22), skin, 0, 0.42, 0, 0.96, 1.02, 0.94));
-  head.add(part(new THREE.SphereGeometry(0.13, 12, 10), skin, -0.58, 0.36, 0, 0.45, 0.8, 0.6));
-  head.add(part(new THREE.SphereGeometry(0.13, 12, 10), skin, 0.58, 0.36, 0, 0.45, 0.8, 0.6));
+  // Cabeça enorme SD low poly lisa, com textura de avatar.
+  head.add(part(new THREE.SphereGeometry(0.62, 24, 18), face, 0, 0.42, 0, 0.96, 1.02, 0.94));
+  head.add(part(new THREE.SphereGeometry(0.13, 10, 8), skin, -0.58, 0.36, 0, 0.45, 0.8, 0.6));
+  head.add(part(new THREE.SphereGeometry(0.13, 10, 8), skin, 0.58, 0.36, 0, 0.45, 0.8, 0.6));
 
-  const armL = buildArm(-1, skin);
-  const armR = buildArm(1, skin);
+  const armL = buildArm(-1, skin, shirt);
+  const armR = buildArm(1, skin, shirt);
   chest.add(armL.root, armR.root);
-  const legL = buildLeg(-1, skin, shorts);
-  const legR = buildLeg(1, skin, shorts);
+  const legL = buildLeg(-1, pants, shoe);
+  const legR = buildLeg(1, pants, shoe);
   hips.add(legL.root, legR.root);
 
   // Placa de nome (billboard pela câmera, como antes).
@@ -322,6 +425,7 @@ export function createChibi3DActor(
         if (mesh.geometry) mesh.geometry.dispose();
       });
       for (const m of materials) m.dispose();
+      for (const t of textures) t.dispose();
       shadowMat.dispose();
       if (nameMesh) (nameMesh.material as THREE.Material).dispose();
       if (nameTex) nameTex.dispose();
