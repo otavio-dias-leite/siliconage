@@ -573,6 +573,16 @@ export default function App() {
     engineRef.current?.setMouseSensitivity(val);
   };
 
+  // Leaving a persona releases its Firestore lease before showing character selection.
+  const handleLeavePersona = async (destination: 'characters' | 'title' = 'characters') => {
+    const slot = activeSlotRef.current;
+    if (user && slot && !guestMode) {
+      await clearWorldPresence(user.uid, slot.slotIndex);
+    }
+    setActiveSlot(null);
+    setPhase(destination);
+  };
+
   const handleSignOut = async () => {
     const slot = activeSlotRef.current;
     if (user && slot) await clearWorldPresence(user.uid, slot.slotIndex);
@@ -634,7 +644,7 @@ export default function App() {
         <WorldMapScreen
           characterName={activeSlot.name}
           currentRegion={activeSlot.region}
-          onBack={() => setPhase('characters')}
+          onBack={() => { void handleLeavePersona('characters'); }}
           onEmbarkRegion={handleEmbarkRegion}
         />
       )}
@@ -726,14 +736,14 @@ export default function App() {
               </button>
               <button
                 type="button"
-                onClick={() => setPhase('characters')}
+                onClick={() => { void handleLeavePersona('characters'); }}
                 className="ink-button cursor-pointer py-2.5 rounded text-xs font-bold uppercase text-stone-300"
               >
                 Trocar Personagem
               </button>
               <button
                 type="button"
-                onClick={() => setPhase('title')}
+                onClick={() => { void handleLeavePersona('title'); }}
                 className="ink-button cursor-pointer py-2.5 rounded text-xs font-bold uppercase text-red-300"
               >
                 Menu Inicial
