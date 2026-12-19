@@ -5,6 +5,7 @@ import type {
   PlayerState,
   SpriteDirection,
 } from './types';
+import { direction8FromAngle } from './Direction8';
 import {
   applyInfiniteSeaTreadmill,
   groundHeightForLocation,
@@ -39,11 +40,7 @@ export function resolveSpriteDirection(
   facingAngle: number,
   cameraYaw: number,
 ): SpriteDirection {
-  const rel = normalizeAngle(facingAngle - cameraYaw);
-  const sector = Math.round(rel / (Math.PI / 4));
-  const wrapped = ((sector % 8) + 8) % 8;
-  const map: SpriteDirection[] = ['S', 'SE', 'E', 'NE', 'N', 'NW', 'W', 'SW'];
-  return map[wrapped];
+  return direction8FromAngle(facingAngle, cameraYaw);
 }
 
 export function normalizeAngle(angle: number): number {

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { ArrowLeft, KeyRound, Mail, UserCheck, UserPlus } from 'lucide-react';
+import { ArrowLeft, KeyRound, Loader2, Mail, UserCheck, UserPlus } from 'lucide-react';
 import {
   registerWithEmail,
   signInWithEmail,
@@ -124,20 +124,20 @@ export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
 
   return (
     <div
-      className="fixed inset-0 z-30 flex items-center justify-center bg-black/55 p-4"
+      className="sa-backdrop fixed inset-0 z-30 flex items-center justify-center p-4 overflow-y-auto"
       data-testid="auth-screen"
     >
-      <div className="ink-panel w-full max-w-md rounded-lg p-6 text-stone-100">
+      <div className="sa-panel sa-modal-in w-full max-w-md rounded-2xl p-6 text-stone-100 my-auto">
         <div className="flex items-center justify-between mb-4">
           <button
             type="button"
             onClick={onBack}
-            className="ink-button cursor-pointer flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold text-stone-200"
+            className="ink-button cursor-pointer flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-stone-200"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             Voltar
           </button>
-          <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300">
+          <span className="sa-chip bg-red-950/80 text-[11px] uppercase tracking-wider text-red-200">
             Conta Online
           </span>
         </div>
@@ -154,7 +154,7 @@ export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
           type="button"
           disabled={busy}
           onClick={handleGoogle}
-          className="mt-5 w-full cursor-pointer flex items-center justify-center gap-2.5 px-4 py-3 rounded bg-white text-stone-950 font-extrabold text-sm border-2 border-stone-900 shadow-[0_3px_0_rgba(16,14,20,0.6)] hover:bg-stone-100 disabled:opacity-60"
+          className="mt-5 w-full cursor-pointer flex items-center justify-center gap-2.5 px-4 py-3 rounded-2xl bg-white transition-transform hover:-translate-y-0.5 disabled:cursor-wait text-stone-950 font-extrabold text-sm border-2 border-stone-900 shadow-[0_3px_0_rgba(16,14,20,0.6)] hover:bg-stone-100 disabled:opacity-60"
         >
           <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
             <path
@@ -182,11 +182,8 @@ export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
               setError(null);
               setNotice(null);
             }}
-            className={`cursor-pointer flex items-center justify-center gap-1.5 py-2 rounded text-xs font-bold border-2 ${
-              mode === 'login'
-                ? 'bg-red-700 border-red-400 text-white'
-                : 'bg-stone-900 border-stone-700 text-stone-400'
-            }`}
+            data-active={mode === 'login'}
+            className="sa-tab cursor-pointer flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-extrabold"
           >
             <KeyRound className="w-3.5 h-3.5" />
             Entrar
@@ -199,11 +196,8 @@ export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
               setMode('register');
               setError(null);
             }}
-            className={`cursor-pointer flex items-center justify-center gap-1.5 py-2 rounded text-xs font-bold border-2 ${
-              mode === 'register'
-                ? 'bg-red-700 border-red-400 text-white'
-                : 'bg-stone-900 border-stone-700 text-stone-400'
-            }`}
+            data-active={mode === 'register'}
+            className="sa-tab cursor-pointer flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-extrabold"
           >
             <UserPlus className="w-3.5 h-3.5" />
             Criar Conta
@@ -223,7 +217,8 @@ export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Ex: Kaelen"
-                className="w-full px-3 py-2 rounded bg-stone-950 border-2 border-stone-700 text-sm text-white focus:border-red-400 focus:outline-none"
+                autoComplete="nickname"
+                className="sa-input w-full px-3.5 py-2.5 rounded-xl text-sm"
               />
             </div>
           )}
@@ -241,7 +236,8 @@ export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="voce@exemplo.com"
-                className="w-full pl-9 pr-3 py-2 rounded bg-stone-950 border-2 border-stone-700 text-sm text-white focus:border-red-400 focus:outline-none"
+                autoComplete="email"
+                className="sa-input w-full pl-9 pr-3.5 py-2.5 rounded-xl text-sm"
               />
             </div>
           </div>
@@ -258,12 +254,13 @@ export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="Mínimo 6 caracteres"
-              className="w-full px-3 py-2 rounded bg-stone-950 border-2 border-stone-700 text-sm text-white focus:border-red-400 focus:outline-none"
+              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+              className="sa-input w-full px-3.5 py-2.5 rounded-xl text-sm"
             />
           </div>
 
           {notice && (
-            <div role="status" className="p-2.5 rounded bg-emerald-950/80 border border-emerald-700 text-xs text-emerald-200 font-semibold">
+            <div role="status" className="p-3 rounded-xl bg-emerald-950/80 border-2 border-emerald-700 text-xs text-emerald-200 font-semibold">
               {notice}
             </div>
           )}
@@ -271,7 +268,7 @@ export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
           {error && (
             <div
               role="alert"
-              className="p-2.5 rounded bg-red-950/90 border border-red-500 text-xs text-red-200 font-semibold"
+              className="p-3 rounded-xl bg-red-950/90 border-2 border-red-500 text-xs text-red-200 font-semibold"
             >
               {error}
             </div>
@@ -286,8 +283,9 @@ export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
           <button
             type="submit"
             disabled={busy}
-            className="ink-cta w-full cursor-pointer py-2.5 rounded text-sm font-extrabold uppercase tracking-wider text-white disabled:opacity-60"
+            className="ink-cta w-full cursor-pointer flex items-center justify-center gap-2 py-3 rounded-2xl text-sm font-extrabold uppercase tracking-wider text-white disabled:opacity-60 disabled:cursor-wait"
           >
+            {busy && <Loader2 className="w-4 h-4 animate-spin" aria-hidden="true" />}
             {busy
               ? 'Conectando...'
               : mode === 'login'
@@ -297,13 +295,13 @@ export function AuthModal({ onBack, onContinueGuest }: AuthModalProps) {
         </form>
 
         {/* Clean guest/local fallback for offline testing */}
-        <div className="mt-4 pt-3 border-t border-stone-700 flex items-center justify-between gap-2">
+        <div className="mt-4 pt-4 border-t-2 border-stone-800 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] text-stone-400">Sem conta? Entre como visitante online:</span>
           <button
             type="button"
             onClick={handleGuest}
             disabled={busy}
-            className="ink-button cursor-pointer flex items-center gap-1.5 px-3 py-1.5 rounded text-xs font-bold text-stone-200"
+            className="ink-button cursor-pointer flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-bold text-stone-200"
           >
             <UserCheck className="w-3.5 h-3.5 text-emerald-400" />
             Jogar como Visitante Online

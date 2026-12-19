@@ -42,6 +42,9 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  // Mensagens não lidas enquanto o chat está fechado (badge no botão).
+  const [unread, setUnread] = useState(0);
+  const seenCountRef = useRef(0);
   const lastSentAtRef = useRef(0);
   const listRef = useRef<HTMLDivElement | null>(null);
 
@@ -62,6 +65,15 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
   }, [uid]);
 
   const visible = filterChatMessages(messages, scope, region);
+
+  useEffect(() => {
+    if (open) {
+      seenCountRef.current = messages.length;
+      setUnread(0);
+    } else if (messages.length > seenCountRef.current) {
+      setUnread(messages.length - seenCountRef.current);
+    }
+  }, [messages.length, open]);
 
   // Keep the newest message in view.
   useEffect(() => {
@@ -103,10 +115,18 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
         onClick={() => setOpen(true)}
         aria-label="Abrir chat do mundo"
         data-testid="world-chat-open"
-        className="ink-button fixed left-[2vmin] bottom-[26vmin] z-30 cursor-pointer flex items-center gap-1.5 px-2.5 py-2 rounded text-[11px] font-bold text-stone-100"
+        className="ink-button fixed left-[2vmin] bottom-[26vmin] z-30 cursor-pointer flex items-center gap-1.5 px-3 py-2 rounded-xl text-[11px] font-extrabold text-stone-100"
       >
-        <MessageSquare className="w-3.5 h-3.5" />
+        <MessageSquare className="w-3.5 h-3.5 text-amber-300" />
         Chat
+        {unread > 0 && (
+          <span
+            className="sa-pulse-ring flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[10px] font-extrabold text-white"
+            aria-label={`${unread} mensagens não lidas`}
+          >
+            {unread > 99 ? '99+' : unread}
+          </span>
+        )}
       </button>
     );
   }
@@ -114,7 +134,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
   return (
     <div
       data-testid="world-chat"
-      className="ink-panel fixed left-[2vmin] bottom-[26vmin] z-30 w-[min(42vw,360px)] rounded-xl p-2.5 text-stone-100"
+      className="sa-panel fixed left-[2vmin] bottom-[26vmin] z-30 w-[min(88vw,360px)] rounded-2xl p-3 text-stone-100"
     >
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-white">
@@ -133,11 +153,9 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
               type="button"
               onClick={() => setScope(tab.id)}
               aria-pressed={scope === tab.id}
-              className={`cursor-pointer px-2 py-1 rounded text-[10px] font-bold border transition-colors ${
-                scope === tab.id
-                  ? 'bg-red-700 border-red-400 text-white'
-                  : 'bg-stone-900 border-stone-700 text-stone-300 hover:border-stone-500'
-              }`}
+              data-active={scope === tab.id}
+              title={tab.id === 'global' ? 'Mensagens de todo o mundo' : `Só quem está em ${regionLabel}`}
+              className="sa-tab cursor-pointer max-w-[130px] truncate px-2.5 py-1 rounded-full text-[10px] font-extrabold"
             >
               {tab.label}
             </button>
@@ -146,7 +164,7 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
             type="button"
             onClick={() => setOpen(false)}
             aria-label="Fechar chat"
-            className="cursor-pointer p-1 rounded text-stone-300 hover:text-white"
+            className="ink-button cursor-pointer p-1 rounded-lg text-stone-300 hover:text-white"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -156,30 +174,42 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
       <div
         ref={listRef}
         data-testid="world-chat-messages"
-        className="mt-2 h-36 overflow-y-auto rounded bg-stone-950/90 border border-stone-800 p-2 space-y-1"
+        className="sa-scroll mt-2.5 h-36 overflow-y-auto rounded-xl bg-stone-950/90 border-2 border-stone-800 p-2.5 space-y-1.5"
       >
         {visible.length === 0 ? (
-          <p className="text-[11px] text-stone-400">
-            {canChat
-              ? 'Nenhuma mensagem ainda. Diga oi para o mundo!'
-              : 'Entre online para ler e enviar mensagens.'}
-          </p>
-        ) : (
-          visible.map((m) => (
-            <p key={m.id} className="text-[11px] leading-snug break-words">
-              <span className="text-stone-500 font-tabular">{formatTime(m.createdAtMs)}</span>{' '}
-              <span className={m.characterId === characterId ? 'font-bold text-amber-300' : 'font-bold text-cyan-300'}>
-                {m.characterName}
-              </span>
-              <span className="text-stone-400">: </span>
-              <span className="text-stone-100">{m.text}</span>
+          <div className="flex h-full flex-col items-center justify-center gap-1.5 text-center">
+            <MessageSquare className="w-6 h-6 text-stone-600" aria-hidden="true" />
+            <p className="text-[11px] font-semibold text-stone-400">
+              {canChat
+                ? scope === 'global'
+                  ? 'Nenhuma mensagem ainda. Diga oi para o mundo!'
+                  : `Silêncio em ${regionLabel}… puxe assunto com quem está por aqui!`
+                : 'Entre online para ler e enviar mensagens.'}
             </p>
-          ))
+          </div>
+        ) : (
+          visible.map((m) => {
+            const mine = m.characterId === characterId;
+            return (
+              <p
+                key={m.id}
+                className={`text-[11px] leading-snug break-words rounded-lg px-1.5 py-1 ${mine ? 'bg-red-950/60 border border-red-900/70' : ''}`}
+              >
+                <span className="text-stone-500 font-tabular">{formatTime(m.createdAtMs)}</span>{' '}
+                <span className={mine ? 'font-extrabold text-amber-300' : 'font-extrabold text-cyan-300'}>
+                  {m.characterName}
+                  {mine ? ' (você)' : ''}
+                </span>
+                <span className="text-stone-400">: </span>
+                <span className="text-stone-100">{m.text}</span>
+              </p>
+            );
+          })
         )}
       </div>
 
       {error && (
-        <p role="alert" className="mt-1.5 text-[10px] font-bold text-red-300">
+        <p role="alert" className="mt-1.5 rounded-lg border border-red-800 bg-red-950/70 px-2 py-1 text-[10px] font-bold text-red-200">
           {error}
         </p>
       )}
@@ -199,21 +229,24 @@ export function WorldChat({ uid, characterId, characterName, region, regionLabel
           placeholder={canChat ? 'Mensagem… (Enter envia)' : 'Chat só no modo online'}
           aria-label="Mensagem do chat"
           data-testid="world-chat-input"
-          className="min-w-0 flex-1 rounded bg-stone-950 border border-stone-700 px-2 py-1.5 text-[11px] text-white placeholder:text-stone-500 focus:border-amber-400 focus:outline-none disabled:opacity-50"
+          className="sa-input min-w-0 flex-1 rounded-xl px-3 py-2 text-[11px]"
         />
         <button
           type="submit"
           disabled={!canChat || sending || !draft.trim()}
           aria-label="Enviar mensagem"
           data-testid="world-chat-send"
-          className="ink-cta cursor-pointer flex items-center gap-1 px-2.5 py-1.5 rounded text-[11px] font-extrabold text-white disabled:opacity-50"
+          className="ink-cta cursor-pointer flex items-center gap-1 px-3 py-2 rounded-xl text-[11px] font-extrabold text-white disabled:opacity-50 disabled:cursor-not-allowed"
         >
           <Send className="w-3.5 h-3.5" />
           Enviar
         </button>
       </form>
-      <p className="mt-1 text-[9px] text-stone-500">
-        Máx. {CHAT_MAX_TEXT_LENGTH} caracteres · espera de {CHAT_COOLDOWN_MS / 1000}s entre mensagens
+      <p className="mt-1.5 flex items-center justify-between text-[9px] text-stone-500">
+        <span>{scope === 'global' ? 'Todos os jogadores leem' : `Só ${regionLabel}`}</span>
+        <span className="font-tabular">
+          {draft.length}/{CHAT_MAX_TEXT_LENGTH} · espera de {CHAT_COOLDOWN_MS / 1000}s
+        </span>
       </p>
     </div>
   );

@@ -40,18 +40,19 @@ export const SEA_TREADMILL_STEP = 16;
 export const PLAZA_BEACON = {
   x: 0,
   z: 7.8,
-  radius: 1.05,
+  // Colisor acompanha a base nova do Farol Silícico (pedestal ~2,7 de largura).
+  radius: 1.3,
   interactRadius: 3.6,
 };
 
 export const BEACON_PALETTE: Record<
   BeaconColorId,
-  { label: string; hex: string; num: number }
+  { label: string; shortLabel: string; hex: string; num: number }
 > = {
-  cyan: { label: 'Silício Ciano', hex: '#22d3ee', num: 0x22d3ee },
-  crimson: { label: 'Carmesim Gótico', hex: '#ef4444', num: 0xef4444 },
-  amber: { label: 'Ouro da Taverna', hex: '#f59e0b', num: 0xf59e0b },
-  emerald: { label: 'Esmeralda Viva', hex: '#34d399', num: 0x34d399 },
+  cyan: { label: 'Silício Ciano', shortLabel: 'Ciano', hex: '#22d3ee', num: 0x22d3ee },
+  crimson: { label: 'Carmesim Gótico', shortLabel: 'Carmesim', hex: '#ef4444', num: 0xef4444 },
+  amber: { label: 'Ouro da Taverna', shortLabel: 'Âmbar', hex: '#f59e0b', num: 0xf59e0b },
+  emerald: { label: 'Esmeralda Viva', shortLabel: 'Esmeralda', hex: '#34d399', num: 0x34d399 },
 };
 
 export const REGIONS: Record<RegionId, RegionDefinition> = {
@@ -144,8 +145,18 @@ export interface CircleObstacle {
   x: number;
   z: number;
   radius: number;
-  kind: 'oak_tree' | 'spire' | 'palm';
+  kind:
+    | 'oak_tree'
+    | 'spire'
+    | 'palm'
+    | 'decoration'
+    | 'establishment'
+    | 'vehicle';
   scale: number;
+  /** Asset do manifesto (decoração/estabelecimento/veículo) quando houver. */
+  assetId?: string;
+  /** Dica de prop p/ fallback por kind (ex.: 'crystal', 'barrel'). */
+  propHint?: string;
 }
 
 export interface BoxCollider2D {
@@ -626,6 +637,33 @@ export const WORLD_NPCS: NpcDefinition[] = [
       'Atracamos na Praia de Cristal! Desembarque pela prancha ao sul e explore o Mar Infinito sem limites.',
     loreLine: 'Quem nada além da costa descobre o oceano eterno.',
   },
+  // --- Grande atualização: NPCs novos na praça (arte npc.velha / npc.mago) ---
+  {
+    id: 'velha_praca',
+    name: 'Dona Morte',
+    title: 'Velha da Praça',
+    role: 'elder',
+    location: 'overworld',
+    x: -6.2,
+    z: 12.4,
+    heldItem: 'health_potion',
+    greeting:
+      'Chega mais, criança. Já vi esse continente nascer três vezes — e os slimes sempre voltam.',
+    loreLine: 'Quem bate em velha na praça apanha de volta, viu? E eu revivo rapidinho.',
+  },
+  {
+    id: 'mago_praca',
+    name: 'Mago Silício',
+    title: 'Mago Errante',
+    role: 'mage',
+    location: 'overworld',
+    x: 7.1,
+    z: 13.2,
+    heldItem: 'silicon_staff',
+    greeting:
+      'O circuito vermelho pulsa sob a praça. Aperte C e veja o mundo de cima, como os antigos viam.',
+    loreLine: 'Cada região guarda um elemento: fogo, pedra, água... e sombra na pradaria.',
+  },
 ];
 
 /**
@@ -693,6 +731,46 @@ export const WORLD_CIRCLE_OBSTACLES: CircleObstacle[] = (() => {
       kind: 'palm',
       scale: 0.95 + (i % 2) * 0.15,
     });
+  }
+
+  // --- Grande atualização: estabelecimentos decorativos + props por região ---
+  // (sprites novos do manifesto; sólidos via círculo, sem interior)
+  const decor: CircleObstacle[] = [
+    // Vila: estábulo a leste da praça
+    { x: 24, z: 12, radius: 3.4, kind: 'establishment', scale: 1, assetId: 'establishment.estabulo' },
+    // Montanhas: torre do vento
+    { x: REGIONS.mountains.centerX - 18, z: REGIONS.mountains.centerZ + 10, radius: 3.0, kind: 'establishment', scale: 1.15, assetId: 'establishment.torre' },
+    // Magma: forja vulcânica extra
+    { x: REGIONS.magma.centerX + 18, z: REGIONS.magma.centerZ + 8, radius: 3.2, kind: 'establishment', scale: 1, assetId: 'establishment.forja' },
+    // Praia: barraca do cais + barco encalhado
+    { x: REGIONS.beach.centerX - 14, z: REGIONS.beach.centerZ + 8, radius: 2.6, kind: 'establishment', scale: 0.9, assetId: 'establishment.barraca' },
+    { x: REGIONS.beach.centerX + 16, z: REGIONS.beach.centerZ + 16, radius: 2.8, kind: 'vehicle', scale: 0.85, assetId: 'vehicle.barco' },
+    // Pradaria distante: castelo em ruínas (marco do mapa novo)
+    { x: -52, z: 44, radius: 4.2, kind: 'establishment', scale: 1.35, assetId: 'establishment.castelo' },
+  ];
+  list.push(...decor);
+
+  // Decorações por tipo de região: cristais no magma, pedras nas montanhas,
+  // barris na vila, conchas/cristais na praia.
+  const propSpots: Array<{ hint: string; cx: number; cz: number; n: number; r0: number }> = [
+    { hint: 'crystal', cx: REGIONS.magma.centerX, cz: REGIONS.magma.centerZ, n: 6, r0: 18 },
+    { hint: 'rock', cx: REGIONS.mountains.centerX, cz: REGIONS.mountains.centerZ, n: 6, r0: 16 },
+    { hint: 'barrel', cx: 0, cz: 0, n: 5, r0: 21 },
+    { hint: 'crystal', cx: REGIONS.beach.centerX, cz: REGIONS.beach.centerZ, n: 5, r0: 15 },
+  ];
+  for (const spot of propSpots) {
+    for (let i = 0; i < spot.n; i++) {
+      const ang = (i / spot.n) * Math.PI * 2 + spot.r0 * 0.13;
+      const dist = spot.r0 + (i % 3) * 7;
+      list.push({
+        x: spot.cx + Math.cos(ang) * dist,
+        z: spot.cz + Math.sin(ang) * dist,
+        radius: 0.7,
+        kind: 'decoration',
+        scale: 0.8 + (i % 3) * 0.2,
+        propHint: spot.hint,
+      });
+    }
   }
 
   return list;

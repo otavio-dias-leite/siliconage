@@ -19,7 +19,7 @@ export type ChibiAnimState =
   | 'dash'
   | 'attack';
 
-export type CameraMode = 'first' | 'third' | 'tactical';
+export type CameraMode = 'first' | 'third' | 'tactical' | 'topdown';
 
 export type RegionId = 'meadow' | 'magma' | 'mountains' | 'beach';
 
@@ -187,7 +187,13 @@ export interface PhysicsStepEvents {
   wrapDz: number;
 }
 
-export type NpcRole = 'barkeep' | 'blacksmith' | 'alchemist' | 'conductor';
+export type NpcRole =
+  | 'barkeep'
+  | 'blacksmith'
+  | 'alchemist'
+  | 'conductor'
+  | 'elder'
+  | 'mage';
 
 export interface NpcDefinition {
   id: string;
@@ -268,9 +274,18 @@ export interface HudState {
   worldFeed: WorldActionEvent[];
   transitionFade: number;
   toastText: string | null;
+  /** Cor de destaque do toast (ex.: cor do Farol Silícico) e chave p/ reanimar. */
+  toastAccentHex?: string | null;
+  toastKey?: number;
   /** Alpha 1.0 survival + montaria. */
   hunger: number;
   meat: number;
   mounted: boolean;
   ownedSaddle: boolean;
+  /** Grande atualização: morte/respawn do player (opcional p/ não quebrar a UI). */
+  isDead?: boolean;
+  respawnInSec?: number;
+  /** Zona do mundo dividido onde o player está (WorldZones). */
+  zoneName?: string;
+  groundId?: string;
 }

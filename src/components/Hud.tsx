@@ -4,6 +4,8 @@ import {
   Coins,
   Compass,
   DoorOpen,
+  Drumstick,
+  Gem,
   Globe2,
   Heart,
   Map as MapIcon,
@@ -106,7 +108,16 @@ export function Hud({
 }: HudProps) {
   const [rosterOpen, setRosterOpen] = useState(false);
 
+  // Campos opcionais da frente engine (morte/respawn): leitura defensiva,
+  // sem quebrar se HudState ainda não os tiver.
+  const death = hud as HudState & { isDead?: boolean; respawnInSec?: number };
+  const isDead = death.isDead === true || hud.hp <= 0;
+  const respawnInSec = typeof death.respawnInSec === 'number' ? Math.max(0, Math.ceil(death.respawnInSec)) : null;
+  // 'topdown' pode ainda não estar no union CameraMode: tratar como string extra.
+  const cameraMode = hud.cameraMode as string;
+
   const hpPct = Math.min(100, Math.round((hud.hp / Math.max(1, hud.maxHp)) * 100));
+  const hungerPct = Math.min(100, Math.max(0, Math.round(hud.hunger)));
   const xpPct = Math.min(100, Math.round((hud.xp / Math.max(1, hud.xpToNext)) * 100));
   const beaconPal = BEACON_PALETTE[hud.worldGlobal.beaconColor] ?? BEACON_PALETTE.cyan;
 
@@ -120,6 +131,34 @@ export function Hud({
         />
       )}
 
+      {/* Vinheta de vida baixa */}
+      {!isDead && hpPct <= 25 && (
+        <div className="sa-low-hp fixed inset-0 z-30 pointer-events-none" aria-hidden="true" />
+      )}
+
+      {/* Overlay de morte / respawn */}
+      {isDead && (
+        <div
+          data-testid="death-overlay"
+          role="alert"
+          className="fixed inset-0 z-40 pointer-events-none flex flex-col items-center justify-center gap-3 bg-[radial-gradient(ellipse_at_center,rgba(60,4,14,0.55),rgba(8,4,10,0.88))] text-center px-6"
+        >
+          <p className="ink-outline-text text-4xl sm:text-6xl font-extrabold uppercase tracking-wider text-red-500">
+            Você caiu
+          </p>
+          <p className="text-sm sm:text-base font-bold text-stone-200">
+            {respawnInSec !== null
+              ? `Renascendo em ${respawnInSec}s…`
+              : 'Renascendo…'}
+          </p>
+          {respawnInSec !== null && (
+            <p className="font-tabular text-6xl sm:text-7xl font-extrabold text-white drop-shadow-[0_4px_0_rgba(20,17,24,0.8)]">
+              {respawnInSec}
+            </p>
+          )}
+        </div>
+      )}
+
       <div
         className="fixed inset-0 z-20 pointer-events-none select-none flex flex-col justify-between p-3 sm:p-4"
         data-testid="game-hud"
@@ -127,7 +166,7 @@ export function Hud({
         {/* Top Row: Character Plaque + Contextual World Banner + Online Roster & Controls */}
         <div className="flex items-start justify-between gap-2">
           {/* Top-Left Character Plaque */}
-          <div className="ink-panel pointer-events-auto rounded-lg p-2.5 flex items-center gap-2.5 text-stone-100 max-w-[310px]">
+          <div className="sa-panel pointer-events-auto rounded-xl p-3 flex items-center gap-3 text-stone-100 w-[min(340px,72vw)]">
             <PortraitBadge appearance={appearance} />
             <div className="min-w-0 flex-1">
               <div className="flex items-center justify-between gap-2">
@@ -146,39 +185,60 @@ export function Hud({
               {/* HP Bar */}
               <div className="mt-1 flex items-center gap-1.5">
                 <Heart className="w-3 h-3 text-rose-400 shrink-0" />
-                <div className="h-1.5 flex-1 rounded bg-stone-800 overflow-hidden">
+                <div
+                  className={`sa-bar h-3 flex-1 rounded-full ${hpPct <= 25 ? 'sa-bar-danger' : ''}`}
+                  role="progressbar" aria-label="Vida" aria-valuenow={hpPct} aria-valuemin={0} aria-valuemax={100}
+                >
                   <div
-                    className="h-full bg-rose-500 transition-all duration-200"
+                    className="h-full rounded-full bg-gradient-to-r from-red-800 via-red-600 to-rose-400"
                     style={{ width: `${hpPct}%` }}
                   />
                 </div>
-                <span className="text-[10px] text-rose-200 font-tabular">{hud.hp}</span>
+                <span className="text-[11px] font-bold text-rose-200 font-tabular">{hud.hp}/{hud.maxHp}</span>
               </div>
 
               {/* Alpha 1.0 survival: fome + carne no bolso */}
-              <div className="mt-1 flex items-center gap-1.5">
-                <span className="text-[10px] font-bold text-red-300 shrink-0">Fome</span>
-                <div className="h-1.5 flex-1 rounded bg-stone-800 overflow-hidden">
-                  <div className="h-full bg-red-500 transition-all duration-200" style={{ width: `${hud.hunger}%` }} />
+              <div className="mt-1.5 flex items-center gap-1.5">
+                <span className={`flex items-center gap-0.5 text-[10px] font-extrabold shrink-0 ${hungerPct <= 25 ? 'text-red-300' : 'text-amber-300'}`}>
+                  <Drumstick className="w-3 h-3" /> Fome
+                </span>
+                <div
+                  className={`sa-bar h-2.5 flex-1 rounded-full ${hungerPct <= 25 ? 'sa-bar-danger' : ''}`}
+                  role="progressbar" aria-label="Fome" aria-valuenow={hungerPct} aria-valuemin={0} aria-valuemax={100}
+                >
+                  <div className="h-full rounded-full bg-gradient-to-r from-amber-700 via-amber-500 to-yellow-300" style={{ width: `${hungerPct}%` }} />
                 </div>
+                <span className="text-[10px] font-bold text-amber-200 font-tabular shrink-0">{hungerPct}%</span>
                 <button type="button" onClick={onEatMeat} disabled={hud.meat <= 0}
-                  className="ink-button cursor-pointer px-1.5 py-0.5 rounded text-[10px] font-extrabold text-red-100 disabled:opacity-40 shrink-0"
-                  aria-label="Comer carne do bolso">
+                  className="ink-button cursor-pointer px-2 py-0.5 rounded-full text-[10px] font-extrabold text-red-100 disabled:opacity-40 shrink-0"
+                  aria-label="Comer carne do bolso"
+                  title={hud.meat > 0 ? 'Comer carne: restaura fome e +10 HP' : 'Sem carne — derrote criaturas para dropar'}>
                   Carne ×{hud.meat}
                 </button>
-                {hud.mounted && <span className="text-[10px] font-extrabold text-amber-300 shrink-0">Montado</span>}
+                {hud.mounted && (
+                  <span className="sa-chip bg-amber-950/90 text-[10px] text-amber-200 shrink-0" title="Você está montado — [E] perto do cavalo desmonta">
+                    Montado
+                  </span>
+                )}
               </div>
 
               {/* XP Bar */}
-              <div className="mt-1 h-1 w-full rounded bg-stone-800 overflow-hidden">
+              <div
+                className="sa-bar mt-2 h-2 w-full rounded-full"
+                role="progressbar" aria-label="Experiência" aria-valuenow={xpPct} aria-valuemin={0} aria-valuemax={100}
+                title={`XP ${hud.xp}/${hud.xpToNext}`}
+              >
                 <div
-                  className="h-full bg-emerald-400 transition-all duration-200"
+                  className="h-full rounded-full bg-gradient-to-r from-emerald-600 to-emerald-300"
                   style={{ width: `${xpPct}%` }}
                 />
               </div>
 
               <div className="mt-1 flex items-center justify-between gap-2 text-[10px] text-stone-300 font-tabular">
-                <span className="truncate">{hud.locationLabel}</span>
+                <span className="truncate" title={hud.zoneName ?? hud.locationLabel}>
+                  {hud.locationLabel}
+                  {hud.zoneName && hud.zoneName !== hud.locationLabel ? ` · ${hud.zoneName}` : ''}
+                </span>
                 <span className="text-emerald-300 font-bold shrink-0">
                   Slimes: {hud.slimesDefeated}
                 </span>
@@ -191,7 +251,7 @@ export function Hud({
             {hud.inVehicle && (
               <div
                 data-testid="vehicle-banner"
-                className="ink-panel px-3.5 py-1.5 rounded-lg text-xs font-bold text-amber-200 flex items-center gap-2"
+                className="ink-panel px-3.5 py-1.5 rounded-xl text-xs font-bold text-amber-200 flex items-center gap-2"
               >
                 <Compass className="w-4 h-4 text-amber-400 shrink-0" />
                 <span>
@@ -203,7 +263,7 @@ export function Hud({
             {hud.inInfiniteSea && (
               <div
                 data-testid="infinite-sea-banner"
-                className="ink-panel px-3.5 py-1.5 rounded-lg text-xs font-bold text-cyan-200 flex items-center gap-2"
+                className="ink-panel px-3.5 py-1.5 rounded-xl text-xs font-bold text-cyan-200 flex items-center gap-2"
               >
                 <Waves className="w-4 h-4 text-cyan-400 shrink-0" />
                 <span>Mar Infinito · Sem barreiras</span>
@@ -211,7 +271,7 @@ export function Hud({
             )}
 
             {hud.quest.accepted && !hud.quest.completed && (
-              <div className="ink-panel px-3 py-1 rounded text-[11px] font-bold text-emerald-200 flex items-center gap-1.5 font-tabular">
+              <div className="ink-panel px-3 py-1.5 rounded-xl text-[11px] font-bold text-emerald-200 flex items-center gap-1.5 font-tabular">
                 <ScrollText className="w-3.5 h-3.5 text-emerald-400" />
                 <span>
                   {hud.quest.title}: {hud.quest.progress}/{hud.quest.targetCount}
@@ -224,11 +284,12 @@ export function Hud({
             {(hud.worldFeed.length > 0 || hud.worldGlobal.lastActionText) && (
               <div
                 data-testid="world-impact-banner"
-                className="ink-panel px-3 py-1 rounded text-[11px] text-stone-200 flex items-center gap-2"
+                className="ink-panel px-3 py-1.5 rounded-xl text-[11px] text-stone-200 flex items-center gap-2"
               >
                 <span
-                  className="w-2 h-2 rounded-full shrink-0"
-                  style={{ backgroundColor: beaconPal.hex }}
+                  className="sa-beacon-dot w-2.5 h-2.5 rounded-full shrink-0"
+                  style={{ backgroundColor: beaconPal.hex, color: beaconPal.hex }}
+                  title={`Farol Silícico: ${beaconPal.label}`}
                 />
                 <span className="truncate max-w-[360px]">
                   {hud.worldFeed[0]?.message || hud.worldGlobal.lastActionText}
@@ -242,9 +303,24 @@ export function Hud({
             <button
               type="button"
               onClick={() => setRosterOpen((v) => !v)}
+              aria-label={`Farol Silícico: cor atual ${beaconPal.label}. Abrir estado do mundo`}
+              title={`Farol Silícico da praça — cor atual: ${beaconPal.label} (vale para todo o mundo)`}
+              className="ink-panel cursor-pointer hidden sm:flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-[11px] font-extrabold text-stone-200"
+            >
+              <Gem className="w-3.5 h-3.5" style={{ color: beaconPal.hex }} />
+              <span className="hidden lg:inline">Farol</span>
+              <span style={{ color: beaconPal.hex }}>{beaconPal.shortLabel}</span>
+              <span
+                className="sa-beacon-dot w-2 h-2 rounded-full"
+                style={{ backgroundColor: beaconPal.hex, color: beaconPal.hex }}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => setRosterOpen((v) => !v)}
               aria-expanded={rosterOpen}
               aria-label="Ver jogadores online e estado do mundo"
-              className="ink-panel cursor-pointer px-2.5 py-2 rounded text-[11px] font-bold text-emerald-300 flex items-center gap-1.5 font-tabular hover:border-emerald-400"
+              className="ink-panel cursor-pointer px-2.5 py-2 rounded-xl text-[11px] font-bold text-emerald-300 flex items-center gap-1.5 font-tabular"
             >
               <Users className="w-3.5 h-3.5" />
               <span>{hud.onlinePlayersCount}</span>
@@ -257,7 +333,7 @@ export function Hud({
               type="button"
               onClick={onOpenWorldMap}
               aria-label="Abrir Mapa do Mundo"
-              className="ink-button cursor-pointer flex items-center gap-1.5 px-2.5 py-2 rounded text-xs font-bold text-amber-200"
+              className="ink-button cursor-pointer flex items-center gap-1.5 px-2.5 py-2 rounded-xl text-xs font-bold text-amber-200"
             >
               <MapIcon className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Mapa (M)</span>
@@ -267,7 +343,7 @@ export function Hud({
               type="button"
               onClick={onToggleMute}
               aria-label={hud.muted ? 'Ativar som' : 'Silenciar som'}
-              className="ink-button cursor-pointer p-2 rounded text-stone-200"
+              className="ink-button cursor-pointer p-2 rounded-xl text-stone-200"
             >
               {hud.muted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4" />}
             </button>
@@ -276,7 +352,7 @@ export function Hud({
               type="button"
               onClick={onTogglePause}
               aria-label="Pausar jogo"
-              className="ink-button cursor-pointer p-2 rounded text-stone-200"
+              className="ink-button cursor-pointer p-2 rounded-xl text-stone-200"
             >
               <Pause className="w-4 h-4" />
             </button>
@@ -285,7 +361,7 @@ export function Hud({
             {rosterOpen && (
               <div
                 data-testid="online-roster-panel"
-                className="ink-panel absolute right-0 top-11 w-72 rounded-xl p-3.5 text-stone-100 z-30 space-y-2.5"
+                className="sa-panel sa-modal-in absolute right-0 top-12 w-72 rounded-2xl p-3.5 text-stone-100 z-30 space-y-2.5"
               >
                 <div className="flex items-center justify-between text-xs font-extrabold text-white">
                   <span className="flex items-center gap-1.5">
@@ -299,8 +375,15 @@ export function Hud({
 
                 <div className="rounded bg-stone-950/90 border border-stone-800 p-2 text-[11px] space-y-1 font-tabular">
                   <div className="flex items-center justify-between">
-                    <span className="text-stone-400">Farol Silícico</span>
-                    <span className="font-bold" style={{ color: beaconPal.hex }}>
+                    <span className="flex items-center gap-1.5 text-stone-400">
+                      <Gem className="w-3.5 h-3.5" style={{ color: beaconPal.hex }} />
+                      Farol Silícico
+                    </span>
+                    <span className="flex items-center gap-1.5 font-extrabold" style={{ color: beaconPal.hex }}>
+                      <span
+                        className="sa-beacon-dot w-2 h-2 rounded-full"
+                        style={{ backgroundColor: beaconPal.hex, color: beaconPal.hex }}
+                      />
                       {beaconPal.label}
                     </span>
                   </div>
@@ -322,7 +405,7 @@ export function Hud({
                   <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 mb-1">
                     Jogadores no Mundo ({hud.onlineRoster.length})
                   </div>
-                  <div className="space-y-1 max-h-32 overflow-y-auto">
+                  <div className="sa-scroll space-y-1 max-h-32 overflow-y-auto pr-1">
                     {hud.onlineRoster.map((p) => (
                       <div
                         key={p.uid}
@@ -344,7 +427,7 @@ export function Hud({
                     <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400 mb-1">
                       Impactos Recentes
                     </div>
-                    <div className="space-y-1 max-h-28 overflow-y-auto">
+                    <div className="sa-scroll space-y-1 max-h-28 overflow-y-auto pr-1">
                       {hud.worldFeed.slice(0, 4).map((ev) => (
                         <div
                           key={ev.id}
@@ -364,8 +447,19 @@ export function Hud({
 
         {/* Floating Toast Notification */}
         {hud.toastText && (
-          <div className="self-center ink-panel px-4 py-2 rounded-lg text-xs font-extrabold text-amber-200 shadow-xl">
-            {hud.toastText}
+          <div
+            key={hud.toastKey ?? hud.toastText}
+            role="status"
+            className="sa-toast self-center sa-panel flex max-w-[92vw] items-center gap-2.5 rounded-2xl px-4 py-2.5 text-center text-xs font-extrabold text-stone-100 shadow-xl"
+            style={hud.toastAccentHex ? { borderColor: hud.toastAccentHex } : undefined}
+          >
+            {hud.toastAccentHex && (
+              <span
+                className="sa-beacon-dot h-2.5 w-2.5 shrink-0 rounded-full"
+                style={{ backgroundColor: hud.toastAccentHex, color: hud.toastAccentHex }}
+              />
+            )}
+            <span>{hud.toastText}</span>
           </div>
         )}
 
@@ -378,9 +472,9 @@ export function Hud({
                 type="button"
                 onClick={onInteractNearby}
                 data-testid="interact-prompt-btn"
-                className="ink-cta cursor-pointer flex items-center gap-2.5 px-4 py-2.5 rounded-lg text-xs font-extrabold text-white shadow-xl"
+                className="ink-cta sa-prompt cursor-pointer flex max-w-[94vw] items-center gap-2.5 px-4 py-2.5 rounded-2xl text-xs font-extrabold text-white shadow-xl"
               >
-                <span className="px-1.5 py-0.5 rounded bg-stone-950/90 border border-amber-300 text-amber-300 text-[11px]">
+                <span className="px-2 py-0.5 rounded-md bg-stone-950/90 border-2 border-amber-300 text-amber-300 text-[11px] shadow-[0_2px_0_rgba(0,0,0,0.6)]">
                   E
                 </span>
                 {hud.nearbyPrompt.kind === 'mount' ? (
@@ -388,13 +482,15 @@ export function Hud({
                 ) : hud.nearbyPrompt.kind === 'portal' ? (
                   <DoorOpen className="w-4 h-4 text-amber-200" />
                 ) : hud.nearbyPrompt.kind === 'beacon' ? (
-                  <Sparkles className="w-4 h-4 text-cyan-200" />
+                  <Gem className="w-4 h-4 shrink-0" style={{ color: beaconPal.hex }} />
                 ) : (
                   <MessageSquare className="w-4 h-4 text-amber-200" />
                 )}
-                <span>{hud.nearbyPrompt.label}</span>
-                <span className="hidden sm:inline text-[10px] font-semibold text-white/80">
-                  · {hud.nearbyPrompt.sublabel}
+                <span className="text-left leading-tight">
+                  <span className="block">{hud.nearbyPrompt.label}</span>
+                  <span className="block text-[10px] font-semibold text-white/85">
+                    {hud.nearbyPrompt.sublabel}
+                  </span>
                 </span>
               </button>
             </div>
@@ -402,9 +498,11 @@ export function Hud({
 
           <div className="flex flex-col sm:flex-row items-stretch sm:items-end justify-between gap-2">
             {/* Bottom-Left: Independent Armor Layer + Hand-Locked Item Hotbar */}
-            <div className="pointer-events-auto ink-panel rounded-lg p-1.5 flex flex-wrap items-center gap-1 text-[11px] text-stone-100">
+            <div className="pointer-events-auto sa-panel rounded-2xl p-1.5 flex flex-wrap items-center gap-1 text-[11px] text-stone-100">
               <button
                 type="button"
+                aria-pressed={hud.armorId === 'gothic_plate'}
+                title={hud.armorId === 'gothic_plate' ? 'Remover a Armadura Gótica' : 'Vestir a Armadura Gótica'}
                 onClick={() =>
                   onSetEquipment(
                     hud.armorId === 'none' ? 'gothic_plate' : 'none',
@@ -428,6 +526,8 @@ export function Hud({
                   <button
                     key={itemId}
                     type="button"
+                    aria-pressed={active}
+                    title={`${spec.name} — ${spec.description}`}
                     onClick={() => onSetEquipment(hud.armorId, itemId)}
                     className={`cursor-pointer flex items-center gap-1.5 px-2 py-1.5 rounded font-bold border transition-colors ${
                       active
@@ -450,7 +550,7 @@ export function Hud({
               <button
                 type="button"
                 onClick={onRequestMouseLock}
-                className={`ink-button cursor-pointer flex items-center gap-1.5 px-2.5 py-1.5 rounded text-[11px] font-bold ${
+                className={`ink-button cursor-pointer flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-bold ${
                   hud.pointerLocked ? 'text-emerald-300 border-emerald-500' : 'text-stone-200'
                 }`}
               >
@@ -459,7 +559,7 @@ export function Hud({
               </button>
 
               <div
-                className="ink-panel rounded-lg p-1 flex items-center gap-1"
+                className="sa-panel rounded-2xl p-1 flex items-center gap-1"
                 role="group"
                 aria-label="Modo de câmera"
               >
@@ -469,15 +569,19 @@ export function Hud({
                     { id: 'first', label: '1ª Pessoa' },
                     { id: 'third', label: '3ª Pessoa' },
                     { id: 'tactical', label: 'Tática' },
+                    // Câmera de cima (frente engine): cast mantém compatibilidade
+                    // enquanto 'topdown' não entra no union CameraMode.
+                    { id: 'topdown', label: 'Top-Down' },
                   ] as const
                 ).map((cam) => (
                   <button
                     key={cam.id}
                     type="button"
-                    onClick={() => onSetCameraMode(cam.id)}
-                    className={`cursor-pointer px-2.5 py-1 rounded text-[11px] font-bold transition-colors ${
-                      hud.cameraMode === cam.id
-                        ? 'bg-red-700 text-white'
+                    aria-pressed={cameraMode === cam.id}
+                    onClick={() => onSetCameraMode(cam.id as CameraMode)}
+                    className={`cursor-pointer px-2.5 py-1.5 rounded-md text-[11px] font-bold transition-colors ${
+                      cameraMode === cam.id
+                        ? 'bg-red-700 text-white shadow-[inset_0_1px_0_rgba(255,195,195,0.4)]'
                         : 'text-stone-300 hover:bg-stone-800'
                     }`}
                   >

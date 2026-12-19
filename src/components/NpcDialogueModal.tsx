@@ -66,7 +66,7 @@ function NpcPortraitCanvas({ npc }: { npc: NpcDefinition }) {
       ref={ref}
       width={512}
       height={512}
-      className="w-24 h-24 sm:w-28 sm:h-28 rounded-lg bg-stone-950 border-2 border-amber-500/70 shrink-0"
+      className="sa-stage w-24 h-24 sm:w-28 sm:h-28 rounded-2xl border-2 border-red-800 shrink-0"
     />
   );
 }
@@ -110,7 +110,7 @@ export function NpcDialogueModal({
         type="button"
         onClick={() => onBuyOrEquipItem(itemId)}
         disabled={!owned && !canAfford}
-        className={`w-full cursor-pointer text-left p-3 rounded-lg border-2 transition-colors flex items-center justify-between gap-3 ${
+        className={`w-full cursor-pointer text-left p-3 rounded-2xl border-2 transition-all hover:-translate-y-0.5 disabled:hover:translate-y-0 flex items-center justify-between gap-3 ${
           active
             ? 'bg-emerald-950/90 border-emerald-400 text-white'
             : owned
@@ -130,7 +130,7 @@ export function NpcDialogueModal({
           </div>
           <p className="text-[11px] text-stone-400 mt-0.5">{spec.description}</p>
         </div>
-        <span className="shrink-0 px-2.5 py-1 rounded text-[11px] font-extrabold bg-stone-950 border border-stone-700 font-tabular">
+        <span className="shrink-0 px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-stone-950 border-2 border-stone-700 font-tabular">
           {active ? 'Na Mão' : owned ? 'Equipar' : `${spec.price} Ouro`}
         </span>
       </button>
@@ -139,23 +139,23 @@ export function NpcDialogueModal({
 
   return (
     <div
-      className="fixed inset-0 z-40 flex items-center justify-center bg-black/65 p-4"
+      className="sa-backdrop fixed inset-0 z-40 flex items-center justify-center p-4"
       role="dialog"
       aria-modal="true"
       aria-label={`Conversa com ${npc.name}`}
       data-testid="npc-dialogue-modal"
     >
-      <div className="ink-panel w-full max-w-lg rounded-xl p-5 text-stone-100 max-h-[90vh] overflow-y-auto">
+      <div className="sa-panel sa-modal-in sa-scroll w-full max-w-lg rounded-2xl p-5 text-stone-100 max-h-[90vh] overflow-y-auto">
         {/* Header with Illustrated NPC holding their synchronized item */}
         <div className="flex items-start gap-4">
           <NpcPortraitCanvas npc={npc} />
           <div className="min-w-0 flex-1">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h2 className="text-lg font-extrabold text-amber-300 leading-tight">
+                <h2 className="text-xl font-extrabold text-white leading-tight">
                   {npc.name}
                 </h2>
-                <p className="text-[11px] uppercase tracking-wider text-stone-400 font-bold">
+                <p className="text-[11px] uppercase tracking-wider text-red-300 font-extrabold">
                   {npc.title}
                 </p>
               </div>
@@ -163,21 +163,21 @@ export function NpcDialogueModal({
                 type="button"
                 onClick={onClose}
                 aria-label="Fechar conversa"
-                className="ink-button cursor-pointer p-1.5 rounded text-stone-300"
+                className="ink-button cursor-pointer p-1.5 rounded-xl text-stone-300"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <p className="mt-2 text-xs text-stone-100 leading-relaxed">“{npc.greeting}”</p>
+            <p className="mt-2.5 rounded-xl border-l-4 border-red-600 bg-stone-950/70 px-3 py-2 text-xs text-stone-100 leading-relaxed">“{npc.greeting}”</p>
             <p className="mt-1.5 text-[11px] text-stone-400 italic">{npc.loreLine}</p>
 
-            <div className="mt-2.5 flex items-center gap-3 text-[11px] font-bold font-tabular">
-              <span className="text-amber-300 flex items-center gap-1">
+            <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px] font-bold font-tabular">
+              <span className="sa-chip bg-stone-950 text-amber-300">
                 <Coins className="w-3.5 h-3.5" />
                 {gold} Ouro
               </span>
-              <span className="text-rose-300 flex items-center gap-1">
+              <span className="sa-chip bg-stone-950 text-rose-300">
                 <Heart className="w-3.5 h-3.5" />
                 {hp}/{maxHp} HP
               </span>
@@ -187,7 +187,7 @@ export function NpcDialogueModal({
 
         {/* Alpha 1.0: classe/subclasse + quest inata + sela */}
         {npc.npcClass && (
-          <div className="mt-4 rounded-lg border-2 border-red-900 bg-black/50 p-3 space-y-2">
+          <div className="mt-4 rounded-2xl border-2 border-red-900 bg-black/50 p-3.5 space-y-2.5">
             <p className="text-[11px] font-extrabold uppercase tracking-wider text-red-300">
               {npc.npcClass}{npc.subclass ? ` · ${npc.subclass}` : ''} — quest inata
             </p>
@@ -196,14 +196,14 @@ export function NpcDialogueModal({
               {innateQuestFor(npc.npcClass, npc.subclass ?? null).description}
             </p>
             <button type="button" onClick={() => onClaimInnateQuest?.(npc.id)}
-              className="ink-cta w-full cursor-pointer px-3 py-2 rounded text-xs font-extrabold uppercase text-white">
+              className="ink-cta w-full cursor-pointer px-3 py-2.5 rounded-xl text-xs font-extrabold uppercase text-white">
               {innateQuestFor(npc.npcClass, npc.subclass ?? null).costGold > 0
                 ? `Aceitar (${innateQuestFor(npc.npcClass, npc.subclass ?? null).costGold} ouro)`
                 : 'Aceitar quest inata'}
             </button>
             {npc.role === 'blacksmith' && (
               <button type="button" onClick={onBuySaddle} disabled={ownedSaddle || gold < SADDLE.price}
-                className="ink-button w-full cursor-pointer px-3 py-2 rounded text-xs font-extrabold uppercase text-amber-200 disabled:opacity-50">
+                className="ink-button w-full cursor-pointer px-3 py-2.5 rounded-xl text-xs font-extrabold uppercase text-amber-200 disabled:opacity-50">
                 {ownedSaddle ? 'Sela já comprada — monte no cavalo [E]' : `Comprar ${SADDLE.name} (${SADDLE.price} ouro) — montar no cavalo`}
               </button>
             )}
@@ -218,7 +218,7 @@ export function NpcDialogueModal({
                 type="button"
                 onClick={onDrinkTavernMead}
                 disabled={gold < HELD_ITEMS.mead_mug.price}
-                className="w-full cursor-pointer p-3 rounded-lg bg-amber-950/80 border-2 border-amber-500/80 hover:bg-amber-900/80 disabled:opacity-50 flex items-center justify-between gap-3 text-left"
+                className="w-full cursor-pointer p-3 rounded-2xl bg-amber-950/80 border-2 border-amber-500/80 hover:bg-amber-900/80 disabled:opacity-50 flex items-center justify-between gap-3 text-left"
               >
                 <div className="flex items-center gap-2.5">
                   <Beer className="w-5 h-5 text-amber-300 shrink-0" />
@@ -240,7 +240,7 @@ export function NpcDialogueModal({
                 type="button"
                 onClick={onPayTavernWorldRound}
                 disabled={gold < 30}
-                className="w-full cursor-pointer p-3 rounded-lg bg-cyan-950/80 border-2 border-cyan-400/80 hover:bg-cyan-900/80 disabled:opacity-50 flex items-center justify-between gap-3 text-left"
+                className="w-full cursor-pointer p-3 rounded-2xl bg-cyan-950/80 border-2 border-cyan-400/80 hover:bg-cyan-900/80 disabled:opacity-50 flex items-center justify-between gap-3 text-left"
               >
                 <div className="flex items-center gap-2.5">
                   <Sparkles className="w-5 h-5 text-cyan-300 shrink-0" />
@@ -262,7 +262,7 @@ export function NpcDialogueModal({
                 type="button"
                 onClick={onAcceptOrClaimQuest}
                 disabled={quest.completed || (quest.accepted && !questReady)}
-                className="w-full cursor-pointer p-3 rounded-lg bg-stone-900 border-2 border-emerald-500/70 hover:bg-stone-800 disabled:opacity-65 flex items-center justify-between gap-3 text-left"
+                className="w-full cursor-pointer p-3 rounded-2xl bg-stone-900 border-2 border-emerald-500/70 hover:bg-stone-800 disabled:opacity-65 flex items-center justify-between gap-3 text-left"
               >
                 <div className="flex items-center gap-2.5">
                   {quest.completed ? (
@@ -305,7 +305,7 @@ export function NpcDialogueModal({
                 type="button"
                 onClick={onBuyArmor}
                 disabled={!ownedArmor && gold < ARMOR_SHOP_PRICE}
-                className="w-full cursor-pointer p-3 rounded-lg bg-stone-900 border-2 border-red-500/70 hover:bg-stone-800 disabled:opacity-50 flex items-center justify-between gap-3 text-left"
+                className="w-full cursor-pointer p-3 rounded-2xl bg-stone-900 border-2 border-red-500/70 hover:bg-stone-800 disabled:opacity-50 flex items-center justify-between gap-3 text-left"
               >
                 <div className="flex items-center gap-2.5">
                   <Shield className="w-5 h-5 text-red-400 shrink-0" />
@@ -348,7 +348,7 @@ export function NpcDialogueModal({
                 onClose();
                 onOpenWorldMap();
               }}
-              className="ink-cta w-full cursor-pointer py-3 px-4 rounded-lg text-xs font-extrabold uppercase tracking-wider text-white flex items-center justify-center gap-2"
+              className="ink-cta w-full cursor-pointer py-3 px-4 rounded-2xl text-xs font-extrabold uppercase tracking-wider text-white flex items-center justify-center gap-2"
             >
               <Compass className="w-4 h-4" />
               Abrir Mapa do Mundo e Embarcar

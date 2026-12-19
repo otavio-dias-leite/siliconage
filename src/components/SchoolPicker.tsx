@@ -1,5 +1,5 @@
 import { SCHOOLS, SKIN_TONES, type SchoolId } from '../game/alpha/schools';
-import { ASSET_MANIFEST, assetCssPosition } from '../game/alpha/assets';
+import { AlphaSprite } from './SpriteArt';
 
 export interface AlphaCreationChoices {
   skinTone: string;
@@ -8,7 +8,17 @@ export interface AlphaCreationChoices {
   specializationId: string;
 }
 
-/** Fase 4: nasce infantil na escola — aparência + escola/faculdade/especialização. */
+/** Arte grande de cada escola (estabelecimento) no card. */
+const SCHOOL_BUILDING: Record<SchoolId, string> = {
+  magos: 'schools.torre_magos',
+  guerreiros: 'schools.academia_guerreiros',
+  ladinos: 'schools.guilda_ladinos',
+};
+
+/**
+ * Fase 4: nasce infantil na escola — fluxo escola → faculdade →
+ * especialização → aparência (pele). Cards grandes e espaçados, arte chibi.
+ */
 export function SchoolPicker({ value, onChange }: {
   value: AlphaCreationChoices;
   onChange: (v: AlphaCreationChoices) => void;
@@ -23,66 +33,124 @@ export function SchoolPicker({ value, onChange }: {
   };
 
   return (
-    <div className="space-y-3 rounded-xl border-2 border-red-900 bg-black/60 p-3">
-      <p className="text-xs font-extrabold uppercase tracking-wider text-red-300">
+    <div className="space-y-5">
+      <p className="text-sm font-extrabold uppercase tracking-wider text-red-300">
         Alpha 1.0 · Você nasce infantil, na escola
       </p>
-      <div>
-        <span className="block text-xs font-bold text-stone-300 mb-1.5">Cor da pele</span>
-        <div className="flex gap-1.5">
-          {SKIN_TONES.map((tone) => (
-            <button key={tone} type="button" aria-label={`Pele ${tone}`}
-              onClick={() => onChange({ ...value, skinTone: tone })}
-              className={`h-8 w-8 rounded-full border-2 cursor-pointer ${value.skinTone === tone ? 'border-red-400 scale-110' : 'border-stone-600'}`}
-              style={{ backgroundColor: tone }} />
+
+      {/* 1 · Escola — cards grandes com arte */}
+      <section aria-label="Escolha sua escola">
+        <span className="sa-section-label text-sm text-stone-100 mb-3">
+          1 · Escolha sua escola no mapa
+        </span>
+        <div className="grid grid-cols-1 min-[520px]:grid-cols-3 gap-3">
+          {SCHOOLS.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              data-selected={value.school === s.id}
+              aria-pressed={value.school === s.id}
+              onClick={() => pickSchool(s.id)}
+              className="sa-card cursor-pointer rounded-2xl px-3 pt-3 pb-4 text-center text-stone-200"
+            >
+              <span className="relative mx-auto block w-fit">
+                <AlphaSprite assetKey={SCHOOL_BUILDING[s.id]} size={104} title={s.name} />
+                <AlphaSprite
+                  assetKey={s.spriteKey}
+                  size={56}
+                  className="absolute -bottom-2 -right-7 sa-bob"
+                />
+              </span>
+              <span className="mt-3 block text-base font-extrabold text-white leading-tight">{s.name}</span>
+              <span className="mt-1 block text-xs leading-snug text-stone-300">{s.description}</span>
+              {value.school === s.id && (
+                <span className="mt-2 inline-block rounded-full bg-red-700 px-2.5 py-0.5 text-[11px] font-extrabold uppercase tracking-wider text-white">
+                  Escolhida
+                </span>
+              )}
+            </button>
           ))}
         </div>
-      </div>
-      <div>
-        <span className="block text-xs font-bold text-stone-300 mb-1.5">Escolha sua escola no mapa</span>
-        <div className="grid grid-cols-3 gap-2">
-          {SCHOOLS.map((s) => {
-            const asset = ASSET_MANIFEST[s.spriteKey];
-            return (
-              <button key={s.id} type="button" onClick={() => pickSchool(s.id)}
-                className={`rounded-lg border-2 p-2 text-center cursor-pointer ${value.school === s.id ? 'border-red-400 bg-red-950/50' : 'border-stone-700 bg-stone-950'}`}>
-                {asset && (
-                  <span className="mx-auto block h-16 w-16"
-                    style={{
-                      backgroundImage: `url(${asset.sheet})`, backgroundSize: '400% 200%',
-                      backgroundPosition: assetCssPosition(asset), backgroundRepeat: 'no-repeat',
-                    }} />
-                )}
-                <span className="mt-1 block text-[11px] font-extrabold text-white">{s.name}</span>
-                <span className="block text-[10px] text-stone-400">{s.description}</span>
-              </button>
-            );
-          })}
+      </section>
+
+      {/* 2 · Faculdade */}
+      <section aria-label="Faculdade">
+        <span className="sa-section-label text-sm text-stone-100 mb-3">
+          2 · Faculdade — {school.name}
+        </span>
+        <div className="grid grid-cols-1 min-[520px]:grid-cols-2 gap-3">
+          {school.faculties.map((f) => (
+            <button
+              key={f.id}
+              type="button"
+              data-selected={faculty.id === f.id}
+              aria-pressed={faculty.id === f.id}
+              onClick={() => onChange({ ...value, facultyId: f.id, specializationId: f.specializations[0].id })}
+              className="sa-card cursor-pointer rounded-2xl px-4 py-3.5 text-left"
+            >
+              <span className="block text-base font-extrabold text-white">{f.name}</span>
+              <span className="mt-0.5 block text-xs text-stone-300">
+                {f.specializations.map((x) => x.name).join(' · ')}
+              </span>
+            </button>
+          ))}
         </div>
-      </div>
-      <div className="grid grid-cols-2 gap-2">
-        <label className="text-xs font-bold text-stone-300">Faculdade
-          <select value={faculty.id}
-            onChange={(e) => {
-              const f = school.faculties.find((x) => x.id === e.target.value)!;
-              onChange({ ...value, facultyId: f.id, specializationId: f.specializations[0].id });
-            }}
-            className="mt-1 w-full rounded bg-stone-950 border border-stone-700 px-2 py-2 text-xs text-white">
-            {school.faculties.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-          </select>
-        </label>
-        <label className="text-xs font-bold text-stone-300">Especialização
-          <select value={spec.id}
-            onChange={(e) => onChange({ ...value, specializationId: e.target.value })}
-            className="mt-1 w-full rounded bg-stone-950 border border-stone-700 px-2 py-2 text-xs text-white">
-            {faculty.specializations.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
-          </select>
-        </label>
-      </div>
-      <p className="text-[11px] text-stone-300">
-        Itens iniciais de {spec.name}: <strong className="text-red-200">
-          {[...spec.starterItems, ...spec.starterEquipment].join(', ')}</strong>
-      </p>
+      </section>
+
+      {/* 3 · Especialização */}
+      <section aria-label="Especialização">
+        <span className="sa-section-label text-sm text-stone-100 mb-3">
+          3 · Especialização — {faculty.name}
+        </span>
+        <div className="grid grid-cols-1 min-[520px]:grid-cols-2 gap-3">
+          {faculty.specializations.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              data-selected={spec.id === s.id}
+              aria-pressed={spec.id === s.id}
+              onClick={() => onChange({ ...value, specializationId: s.id })}
+              className="sa-card cursor-pointer rounded-2xl px-4 py-3.5 text-left"
+            >
+              <span className="block text-base font-extrabold text-white">{s.name}</span>
+              <span className="mt-0.5 block text-xs leading-snug text-stone-300">
+                Começa com: {[...s.starterItems, ...s.starterEquipment].join(', ')}
+              </span>
+            </button>
+          ))}
+        </div>
+        <p className="mt-3 flex flex-wrap items-center gap-2 text-sm text-stone-200">
+          <span>
+            Itens iniciais de <strong className="text-white">{spec.name}</strong>:
+          </span>
+          {[...spec.starterItems, ...spec.starterEquipment].map((item) => (
+            <span key={item} className="sa-chip bg-red-950/80 text-xs text-red-100">
+              {item}
+            </span>
+          ))}
+        </p>
+      </section>
+
+      {/* 4 · Aparência: cor da pele, amostras grandes */}
+      <section aria-label="Cor da pele">
+        <span className="sa-section-label text-sm text-stone-100 mb-3">
+          4 · Cor da pele
+        </span>
+        <div className="flex flex-wrap gap-3">
+          {SKIN_TONES.map((tone) => (
+            <button
+              key={tone}
+              type="button"
+              aria-label={`Pele ${tone}`}
+              aria-pressed={value.skinTone === tone}
+              data-selected={value.skinTone === tone}
+              onClick={() => onChange({ ...value, skinTone: tone })}
+              className="sa-swatch h-12 w-12 cursor-pointer rounded-full"
+              style={{ backgroundColor: tone }}
+            />
+          ))}
+        </div>
+      </section>
     </div>
   );
 }

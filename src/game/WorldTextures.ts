@@ -1,16 +1,12 @@
 import * as THREE from 'three';
-import {
-  deriveBumpCanvasFromAlbedo,
-  loadImageElement,
-  sliceCutoutSpriteCell,
-  sliceSeamlessTile,
-} from './TilesetSlicer';
+import { makeGroundTexture } from './CatalogSprites';
 
-import meadowTilesetUrl from '../assets/images/meadow_art_tileset_1797622804696.jpg';
-import biomesTilesetUrl from '../assets/images/biomes_ground_tileset_1797623978351.jpg';
-
-export const MEADOW_TILESET_URL = meadowTilesetUrl;
-export const BIOMES_TILESET_URL = biomesTilesetUrl;
+/**
+ * Texturas do mundo dividido: chão por tipo direto do manifesto
+ * (ground.grama/magma/pedra/areia) — os tilesets JPG legados de biomas e
+ * pradaria saíram do caminho de render. Tufo/flor/sombra/céu são
+ * procedurais em canvas (sem asset duplicado).
+ */
 
 export interface WorldTexturePack {
   meadowAlbedo: THREE.CanvasTexture;
@@ -27,75 +23,101 @@ export interface WorldTexturePack {
   dispose: () => void;
 }
 
-function makeCanvas(w: number, h: number): [HTMLCanvasElement, CanvasRenderingContext2D] {
+function makeCanvas(
+  w: number,
+  h: number,
+): [HTMLCanvasElement, CanvasRenderingContext2D] {
   const canvas = document.createElement('canvas');
   canvas.width = w;
   canvas.height = h;
-  const ctx = canvas.getContext('2d')!;
-  return [canvas, ctx];
+  return [canvas, canvas.getContext('2d')!];
 }
 
-function configureTexture(
+function canvasTexture(
   canvas: HTMLCanvasElement,
-  anisotropy: number,
-  options: {
-    srgb?: boolean;
-    repeat?: [number, number];
-    clamp?: boolean;
-  } = {},
+  repeat?: [number, number],
 ): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = options.srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
-  tex.wrapS = options.clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-  tex.wrapT = options.clamp ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
-  if (options.repeat) {
-    tex.repeat.set(options.repeat[0], options.repeat[1]);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  if (repeat) {
+    tex.wrapS = THREE.RepeatWrapping;
+    tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(repeat[0], repeat[1]);
+  } else {
+    tex.wrapS = THREE.ClampToEdgeWrapping;
+    tex.wrapT = THREE.ClampToEdgeWrapping;
   }
-  tex.minFilter = THREE.LinearMipmapLinearFilter;
-  tex.magFilter = THREE.LinearFilter;
-  tex.anisotropy = Math.max(1, anisotropy);
+  tex.anisotropy = 8;
   tex.needsUpdate = true;
   return tex;
 }
 
-/**
- * Loads & slices our hand-painted 2x2 Biome Ground Tileset (`biomes_ground_tileset`)
- * and 2x2 Meadow Foliage/Rock Tileset (`meadow_art_tileset`) at runtime!
- */
+function noiseCanvas(base: string, speckA: string, speckB: string): HTMLCanvasElement {
+  const [canvas, ctx] = makeCanvas(256, 256);
+  ctx.fillStyle = base;
+  ctx.fillRect(0, 0, 256, 256);
+  let seed = 987654321;
+  const rand = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  for (let i = 0; i < 700; i++) {
+    ctx.fillStyle = rand() > 0.5 ? speckA : speckB;
+    ctx.fillRect(rand() * 256, rand() * 256, 2 + rand() * 7, 2 + rand() * 4);
+  }
+  return canvas;
+}
+
+function tuftCanvas(withFlowers: boolean): HTMLCanvasElement {
+  const [canvas, ctx] = makeCanvas(384, 384);
+  ctx.clearRect(0, 0, 384, 384);
+  ctx.lineCap = 'round';
+  let seed = withFlowers ? 424242 : 13579;
+  const rand = () => {
+    seed = (seed * 1103515245 + 12345) % 2147483648;
+    return seed / 2147483648;
+  };
+  for (let i = 0; i < 46; i++) {
+    const x = 60 + rand() * 264;
+    const h = 120 + rand() * 190;
+    const lean = (rand() - 0.5) * 90;
+    ctx.strokeStyle = rand() > 0.4 ? '#3f7d2c' : '#57a047';
+    ctx.lineWidth = 7 + rand() * 6;
+    ctx.beginPath();
+    ctx.moveTo(x, 384);
+    ctx.quadraticCurveTo(x + lean * 0.4, 384 - h * 0.6, x + lean, 384 - h);
+    ctx.stroke();
+    if (withFlowers && rand() > 0.72) {
+      ctx.fillStyle = ['#e63946', '#f4d35e', '#ffffff'][i % 3];
+      ctx.beginPath();
+      ctx.arc(x + lean, 384 - h, 13, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#7a1f2b';
+      ctx.beginPath();
+      ctx.arc(x + lean, 384 - h, 5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  return canvas;
+}
+
 export function createWorldTexturePack(maxAnisotropy: number): WorldTexturePack {
   const aniso = Math.min(maxAnisotropy || 4, 8);
-  let disposed = false;
 
-  const [mCanvas, mCtx] = makeCanvas(512, 512);
-  mCtx.fillStyle = '#5c9b3d';
-  mCtx.fillRect(0, 0, 512, 512);
+  // Chão por tipo (manifesto), com cor de fallback por bioma.
+  const meadowAlbedo = makeGroundTexture('ground.grama', 20, '#5c9b3d', aniso);
+  const magmaAlbedo = makeGroundTexture('ground.magma', 14, '#3d2420', aniso);
+  const mountainAlbedo = makeGroundTexture('ground.pedra', 14, '#7b878c', aniso);
+  const beachAlbedo = makeGroundTexture('ground.areia', 14, '#e5cf95', aniso);
+  const rockAlbedo = makeGroundTexture('ground.pedra', 2, '#7e8994', aniso);
 
-  const [mbCanvas, mbCtx] = makeCanvas(512, 512);
-  mbCtx.fillStyle = '#808080';
-  mbCtx.fillRect(0, 0, 512, 512);
+  const meadowBump = canvasTexture(noiseCanvas('#808080', '#909090', '#707070'), [20, 20]);
+  meadowBump.colorSpace = THREE.NoColorSpace;
+  const rockBump = canvasTexture(noiseCanvas('#808080', '#959595', '#6a6a6a'), [2, 2]);
+  rockBump.colorSpace = THREE.NoColorSpace;
 
-  const [magCanvas, magCtx] = makeCanvas(512, 512);
-  magCtx.fillStyle = '#3d2420';
-  magCtx.fillRect(0, 0, 512, 512);
-
-  const [mntCanvas, mntCtx] = makeCanvas(512, 512);
-  mntCtx.fillStyle = '#7b878c';
-  mntCtx.fillRect(0, 0, 512, 512);
-
-  const [bchCanvas, bchCtx] = makeCanvas(512, 512);
-  bchCtx.fillStyle = '#e5cf95';
-  bchCtx.fillRect(0, 0, 512, 512);
-
-  const [tCanvas] = makeCanvas(384, 384);
-  const [fCanvas] = makeCanvas(384, 384);
-
-  const [rCanvas, rCtx] = makeCanvas(512, 512);
-  rCtx.fillStyle = '#7e8994';
-  rCtx.fillRect(0, 0, 512, 512);
-
-  const [rbCanvas, rbCtx] = makeCanvas(512, 512);
-  rbCtx.fillStyle = '#808080';
-  rbCtx.fillRect(0, 0, 512, 512);
+  const tuftAlpha = canvasTexture(tuftCanvas(false));
+  const flowerAlbedo = canvasTexture(tuftCanvas(true));
 
   const [sCanvas, sCtx] = makeCanvas(256, 256);
   const sGrad = sCtx.createRadialGradient(128, 128, 14, 128, 128, 122);
@@ -105,92 +127,28 @@ export function createWorldTexturePack(maxAnisotropy: number): WorldTexturePack 
   sGrad.addColorStop(1, 'rgba(24, 40, 20, 0)');
   sCtx.fillStyle = sGrad;
   sCtx.fillRect(0, 0, 256, 256);
+  const contactShadow = canvasTexture(sCanvas);
 
+  // Céu em tons claros neutros: o material tinge com a cor do céu da
+  // região (Engine interpola), então magma fica avermelhado, praia
+  // clara etc. — sem redesenhar textura por bioma.
   const [skyCanvas, skyCtx] = makeCanvas(256, 512);
   const skyGrad = skyCtx.createLinearGradient(0, 0, 0, 512);
-  skyGrad.addColorStop(0.0, '#468dd4');
-  skyGrad.addColorStop(0.32, '#78b8e8');
-  skyGrad.addColorStop(0.52, '#bce0f4');
-  skyGrad.addColorStop(0.64, '#e6f2ea');
-  skyGrad.addColorStop(1.0, '#8ec274');
+  skyGrad.addColorStop(0.0, '#f4f8fc');
+  skyGrad.addColorStop(0.32, '#dde8f2');
+  skyGrad.addColorStop(0.52, '#c3d2e0');
+  skyGrad.addColorStop(0.64, '#eef0e6');
+  skyGrad.addColorStop(1.0, '#a9b39a');
   skyCtx.fillStyle = skyGrad;
   skyCtx.fillRect(0, 0, 256, 512);
-
-  const meadowAlbedo = configureTexture(mCanvas, aniso, { srgb: true, repeat: [20, 20] });
-  const meadowBump = configureTexture(mbCanvas, aniso, { srgb: false, repeat: [20, 20] });
-  const magmaAlbedo = configureTexture(magCanvas, aniso, { srgb: true, repeat: [14, 14] });
-  const mountainAlbedo = configureTexture(mntCanvas, aniso, { srgb: true, repeat: [14, 14] });
-  const beachAlbedo = configureTexture(bchCanvas, aniso, { srgb: true, repeat: [14, 14] });
-  const tuftAlpha = configureTexture(tCanvas, aniso, { srgb: true, clamp: true });
-  const flowerAlbedo = configureTexture(fCanvas, aniso, { srgb: true, clamp: true });
-  const rockAlbedo = configureTexture(rCanvas, aniso, { srgb: true, repeat: [2, 2] });
-  const rockBump = configureTexture(rbCanvas, aniso, { srgb: false, repeat: [2, 2] });
-  const contactShadow = configureTexture(sCanvas, 1, { srgb: true, clamp: true });
-  const skyGradient = configureTexture(skyCanvas, 1, { srgb: true, clamp: true });
-
-  // 1. Slice 4-Biome Ground Tileset (Meadow, Magma, Wind Mountains, Golden Beach)
-  loadImageElement(BIOMES_TILESET_URL)
-    .then((img) => {
-      if (disposed) return;
-      const meadow = sliceSeamlessTile(img, 2, 2, 0, 0, 512, 10);
-      const meadowB = deriveBumpCanvasFromAlbedo(meadow);
-      mCtx.drawImage(meadow, 0, 0);
-      mbCtx.drawImage(meadowB, 0, 0);
-      meadowAlbedo.needsUpdate = true;
-      meadowBump.needsUpdate = true;
-
-      const magma = sliceSeamlessTile(img, 2, 2, 1, 0, 512, 10);
-      magCtx.drawImage(magma, 0, 0);
-      magmaAlbedo.needsUpdate = true;
-
-      const mountain = sliceSeamlessTile(img, 2, 2, 0, 1, 512, 10);
-      mntCtx.drawImage(mountain, 0, 0);
-      mountainAlbedo.needsUpdate = true;
-
-      const beach = sliceSeamlessTile(img, 2, 2, 1, 1, 512, 10);
-      bchCtx.drawImage(beach, 0, 0);
-      beachAlbedo.needsUpdate = true;
-    })
-    .catch((err) => console.error('Failed to load biomes tileset:', err));
-
-  // 2. Slice Stone + Cutout Foliage Tufts + Cutout Wildflowers
-  loadImageElement(MEADOW_TILESET_URL)
-    .then((img) => {
-      if (disposed) return;
-      const rock = sliceSeamlessTile(img, 2, 2, 1, 0, 512, 10);
-      const rockB = deriveBumpCanvasFromAlbedo(rock);
-      rCtx.drawImage(rock, 0, 0);
-      rbCtx.drawImage(rockB, 0, 0);
-      rockAlbedo.needsUpdate = true;
-      rockBump.needsUpdate = true;
-
-      const tuftCutout = sliceCutoutSpriteCell(img, 2, 2, 0, 1, 384, {
-        insetPx: 8,
-        whiteThreshold: 232,
-        maxChroma: 28,
-        clearEnclosedWhite: true,
-        baselineRatio: 0.99,
-        fillHeightRatio: 0.9,
-      });
-      const tCtx = tCanvas.getContext('2d')!;
-      tCtx.clearRect(0, 0, 384, 384);
-      tCtx.drawImage(tuftCutout, 0, 0);
-      tuftAlpha.needsUpdate = true;
-
-      const flowerCutout = sliceCutoutSpriteCell(img, 2, 2, 1, 1, 384, {
-        insetPx: 8,
-        whiteThreshold: 234,
-        maxChroma: 26,
-        clearEnclosedWhite: false,
-        baselineRatio: 0.99,
-        fillHeightRatio: 0.92,
-      });
-      const fCtx = fCanvas.getContext('2d')!;
-      fCtx.clearRect(0, 0, 384, 384);
-      fCtx.drawImage(flowerCutout, 0, 0);
-      flowerAlbedo.needsUpdate = true;
-    })
-    .catch((err) => console.error('Failed to load meadow foliage tileset:', err));
+  // Sol suave (branco: assume a cor do tingimento)
+  const sun = skyCtx.createRadialGradient(178, 118, 4, 178, 118, 74);
+  sun.addColorStop(0, 'rgba(255,255,255,0.95)');
+  sun.addColorStop(0.35, 'rgba(255,255,255,0.5)');
+  sun.addColorStop(1, 'rgba(255,255,255,0)');
+  skyCtx.fillStyle = sun;
+  skyCtx.fillRect(0, 0, 256, 512);
+  const skyGradient = canvasTexture(skyCanvas);
 
   const all = [
     meadowAlbedo,
@@ -219,7 +177,6 @@ export function createWorldTexturePack(maxAnisotropy: number): WorldTexturePack 
     contactShadow,
     skyGradient,
     dispose: () => {
-      disposed = true;
       for (const tex of all) tex.dispose();
     },
   };

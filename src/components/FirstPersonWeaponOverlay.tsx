@@ -113,12 +113,21 @@ export function FirstPersonWeaponOverlay({
       className="fixed inset-0 z-10 pointer-events-none select-none overflow-hidden"
       data-testid="first-person-overlay"
     >
-      <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 w-2 h-2 rounded-full bg-white/90 border border-stone-950 shadow" />
+      {/* Mira: anel + ponto, legível em qualquer bioma */}
+      <div className="absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2" aria-hidden="true">
+        <div className="h-5 w-5 -translate-x-1/2 -translate-y-1/2 absolute left-1/2 top-1/2 rounded-full border-2 border-white/70 shadow-[0_0_0_1px_rgba(16,14,20,0.8)]" />
+        <div className="absolute left-1/2 top-1/2 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-red-500 border border-stone-950" />
+      </div>
+      {weaponId !== 'none' && (
+        <div className="ink-panel absolute bottom-[3vmin] left-1/2 -translate-x-1/2 rounded-full px-3.5 py-1.5 text-[11px] font-extrabold uppercase tracking-wider text-stone-100">
+          Na mão: <span style={{ color: HELD_ITEMS[weaponId].accentHex }}>{HELD_ITEMS[weaponId].name}</span>
+        </div>
+      )}
       <canvas
         ref={canvasRef}
         width={680}
         height={520}
-        className="absolute right-0 bottom-0 w-[min(72vw,560px)] h-auto"
+        className="absolute right-0 bottom-0 w-[min(72vw,560px)] h-auto drop-shadow-[0_10px_18px_rgba(0,0,0,0.45)]"
       />
     </div>
   );

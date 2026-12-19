@@ -23,25 +23,26 @@ export function CreativeAdminPanel() {
   };
   const uid = (p: string) => `${p}_${Date.now().toString(36)}`;
 
-  const btn = 'ink-button px-3 py-2 rounded text-xs font-bold text-stone-100 cursor-pointer';
-  const sel = 'rounded bg-stone-950 border border-stone-700 px-2 py-1.5 text-xs text-white';
+  const btn = 'ink-button px-3 py-2 rounded-xl text-xs font-extrabold text-stone-100 cursor-pointer';
+  const sel = 'sa-input rounded-xl px-2.5 py-2 text-xs';
+  const lbl = 'text-[11px] font-bold text-stone-300';
 
   return (
-    <section className="mt-4 rounded-xl border-2 border-red-900 bg-black/70 p-4 text-stone-100">
-      <h3 className="text-sm font-extrabold uppercase tracking-wider text-red-300">Modo Criativo Alpha 1.0</h3>
+    <section className="mt-4 rounded-2xl border-2 border-red-900 bg-black/70 p-4 text-stone-100" aria-label="Modo criativo">
+      <h3 className="sa-section-label text-sm text-red-200">Modo Criativo Alpha 1.0</h3>
       <p className="mt-1 text-[11px] text-stone-400">
         Altere o chão (blocos 4x4, níveis 0 praia · 1 plano · 2–10 planalto), adicione criaturas,
         árvores vivas e geradores. Salvo neste aparelho e aplicado ao mundo.
       </p>
       <div className="mt-3 flex flex-wrap items-end gap-2">
-        <label className="text-[11px]">X<input type="number" value={gx} onChange={(e) => setGx(Number(e.target.value))} className={`${sel} ml-1 w-16`} /></label>
-        <label className="text-[11px]">Z<input type="number" value={gz} onChange={(e) => setGz(Number(e.target.value))} className={`${sel} ml-1 w-16`} /></label>
-        <label className="text-[11px]">Nível
+        <label className={lbl}>X<input type="number" value={gx} onChange={(e) => setGx(Number(e.target.value))} className={`${sel} ml-1 w-16`} /></label>
+        <label className={lbl}>Z<input type="number" value={gz} onChange={(e) => setGz(Number(e.target.value))} className={`${sel} ml-1 w-16`} /></label>
+        <label className={lbl}>Nível
           <select value={level} onChange={(e) => setLevel(Number(e.target.value) as GroundLevel)} className={`${sel} ml-1`}>
             {Array.from({ length: 11 }, (_, i) => <option key={i} value={i}>{i}{i === 0 ? ' praia' : i === 1 ? ' plano' : ' planalto'}</option>)}
           </select>
         </label>
-        <label className="text-[11px]">Tipo
+        <label className={lbl}>Tipo
           <select value={element} onChange={(e) => setElement(e.target.value as ElementType)} className={`${sel} ml-1`}>
             {ELEMENT_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
           </select>
@@ -49,7 +50,7 @@ export function CreativeAdminPanel() {
         <button type="button" className={btn} onClick={() => run({ type: 'setGround', gx, gz, level, element })}>Alterar chão</button>
       </div>
       <div className="mt-3 flex flex-wrap items-end gap-2">
-        <label className="text-[11px]">Criatura
+        <label className={lbl}>Criatura
           <select value={species} onChange={(e) => setSpecies(e.target.value)} className={`${sel} ml-1`}>
             {['cavalo', 'slime', 'lobo', 'galinha'].map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
@@ -62,9 +63,18 @@ export function CreativeAdminPanel() {
         })}>Adicionar gerador</button>
       </div>
       <div className="mt-3 grid gap-1 text-[11px] text-stone-300">
-        <p>Chão editado: {state.ground.length} bloco(s) · Criaturas/árvores: {state.creatures.length} · Geradores: {state.spawners.length}</p>
+        <p className="flex flex-wrap gap-2">
+          <span className="sa-chip bg-stone-950 text-stone-200">Chão editado: {state.ground.length} bloco(s)</span>
+          <span className="sa-chip bg-stone-950 text-stone-200">Criaturas/árvores: {state.creatures.length}</span>
+          <span className="sa-chip bg-stone-950 text-stone-200">Geradores: {state.spawners.length}</span>
+        </p>
+        {state.creatures.length === 0 && state.spawners.length === 0 && (
+          <p className="rounded-xl border-2 border-dashed border-stone-800 px-3 py-3 text-center font-semibold text-stone-400">
+            Nada criado ainda — adicione uma criatura, árvore viva ou gerador acima.
+          </p>
+        )}
         {state.creatures.slice(-6).map((c) => (
-          <div key={c.id} className="flex items-center justify-between gap-2 rounded bg-stone-950 px-2 py-1">
+          <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-800 bg-stone-950 px-3 py-2">
             <span>{c.name} ({c.species}/{c.element}) · vida {c.stats.vida}</span>
             <span className="flex gap-1">
               <button type="button" className={btn} onClick={() => run({ type: 'editCreature', id: c.id, vida: c.stats.vida + 10 })}>+10 vida</button>
@@ -73,7 +83,7 @@ export function CreativeAdminPanel() {
           </div>
         ))}
         {state.spawners.map((s) => (
-          <div key={s.id} className="flex items-center justify-between gap-2 rounded bg-stone-950 px-2 py-1">
+          <div key={s.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-800 bg-stone-950 px-3 py-2">
             <span>Gerador de {s.species} em ({s.gx},{s.gz}) a cada {s.intervalSec}s (máx {s.maxAlive})</span>
             <button type="button" className={btn} onClick={() => run({ type: 'removeSpawner', id: s.id })}>Remover</button>
           </div>

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { MeadowAudio } from './Audio';
+import { beaconPrompt, nextBeaconColor } from './Beacon';
 import {
   DASH_COOLDOWN,
   createInitialPlayerState,
@@ -34,9 +35,21 @@ import {
   isNearPlazaBeacon,
   type NearbyPortalInfo,
 } from './WorldRegions';
+import { createLiving, respawnInSec, type LivingState } from './Living';
 import { createWorldTexturePack, type WorldTexturePack } from './WorldTextures';
+import { zoneAt } from './WorldZones';
 import { WorldContentSystem, type WorldSpriteAsset } from './WorldContentSystem';
 import { createAlphaWorldSystem, type AlphaWorldSystem } from './AlphaWorldSystem';
+import {
+  createDecorationWorldSystem,
+  type DecorationWorldSystem,
+} from './DecorationSystem';
+import {
+  applyWitnessHostility,
+  groupTurnedMessage,
+  type DestructionEvent,
+  type GroupId,
+} from './Groups';
 import { tickSurvival, eatMeat } from './alpha/survival';
 import { SADDLE } from './alpha/entities';
 import type {
@@ -115,9 +128,26 @@ const CAMERA_MODE_TARGETS: Record<CameraMode, { dist: number; pitch: number }> =
   first: { dist: 0.4, pitch: 0.04 },
   third: { dist: 11.2, pitch: 0.28 },
   tactical: { dist: 23.5, pitch: 0.88 },
+  // Vista superior: câmera bem acima olhando p/ baixo (8 superiores).
+  topdown: { dist: 30, pitch: 1.38 },
 };
 
-const BEACON_ORDER: BeaconColorId[] = ['cyan', 'crimson', 'amber', 'emerald'];
+/**
+ * Iluminação/fog por região (polimento): cada bioma tem clima próprio e
+ * a transição interpola — magma avermelhado e fechado, praia clara,
+ * montanha fria, interior quente e aconchegante.
+ */
+const REGION_LIGHTING: Record<
+  RegionId | 'interior' | 'sea',
+  { hemiSky: number; hemiGround: number; hemiInt: number; key: number; keyInt: number; fogNear: number; fogFar: number }
+> = {
+  meadow: { hemiSky: 0x9bd4ff, hemiGround: 0x5d8d40, hemiInt: 1.15, key: 0xfff1d2, keyInt: 2.05, fogNear: 72, fogFar: 230 },
+  magma: { hemiSky: 0xff9a66, hemiGround: 0x4a1f16, hemiInt: 0.95, key: 0xffb37a, keyInt: 1.7, fogNear: 44, fogFar: 165 },
+  mountains: { hemiSky: 0xbfe3ff, hemiGround: 0x8fa8b8, hemiInt: 1.25, key: 0xffffff, keyInt: 2.2, fogNear: 80, fogFar: 250 },
+  beach: { hemiSky: 0xa8e2ff, hemiGround: 0xd8c49a, hemiInt: 1.3, key: 0xfff6da, keyInt: 2.3, fogNear: 78, fogFar: 240 },
+  sea: { hemiSky: 0xa8e2ff, hemiGround: 0x7fb8c9, hemiInt: 1.25, key: 0xfff6da, keyInt: 2.25, fogNear: 90, fogFar: 260 },
+  interior: { hemiSky: 0xffd9a8, hemiGround: 0x3a2a22, hemiInt: 0.85, key: 0xffc98a, keyInt: 1.25, fogNear: 30, fogFar: 120 },
+};
 
 export interface CharacterLiveSnapshot {
   region: RegionId;
@@ -163,6 +193,8 @@ export class SiliconAgeEngine {
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private keyLight: THREE.DirectionalLight;
+  private hemiLight: THREE.HemisphereLight;
+  private readonly _lightTmp = new THREE.Color();
   private sceneBgColor = new THREE.Color(REGIONS.meadow.skyHex);
   private sceneFogColor = new THREE.Color(REGIONS.meadow.fogHex);
   private targetBgColor = new THREE.Color(REGIONS.meadow.skyHex);
@@ -174,6 +206,11 @@ export class SiliconAgeEngine {
   private npcs: NpcWorldSystem;
   private worldContent: WorldContentSystem;
   private alphaWorld: AlphaWorldSystem;
+  private decorations: DecorationWorldSystem;
+  /** Materiais de decoração destruída (madeira/pedra/cristal), na sessão. */
+  private materials = { madeira: 0, pedra: 0, cristal: 0 };
+  /** Grupos que já se voltaram contra o player nesta sessão. */
+  private hostileGroups = new Set<GroupId>();
   private localActor: LayeredChibiActor;
   private remoteActors = new Map<string, RemoteActorEntry>();
   private audio = new MeadowAudio();
@@ -188,6 +225,12 @@ export class SiliconAgeEngine {
   private xp = 0;
   private hp = 85;
   private maxHp = 100;
+  // Player vivo/matável: morte -> queda -> respawn na Vila com HP cheio.
+  private playerLiving: LivingState = createLiving('player', 100);
+  private isDead = false;
+  private deathFallT = 0;
+  private invulnerableUntilMs = 0;
+  private lastDamageAtMs = 0;
   private gold = 65;
   private slimesDefeated = 0;
   private currentRegion: RegionId = 'meadow';
@@ -244,6 +287,10 @@ export class SiliconAgeEngine {
   } | null = null;
   private toastText: string | null = null;
   private toastTimer = 0;
+  private toastAccentHex: string | null = null;
+  private toastKey = 0;
+  /** Aviso de fome baixa já mostrado (histerese até comer). */
+  private hungerWarned = false;
 
   // Camera state
   private cameraMode: CameraMode = 'third';
@@ -348,8 +395,8 @@ export class SiliconAgeEngine {
     this.scene.environmentIntensity = 0.55;
     pmrem.dispose();
 
-    const hemi = new THREE.HemisphereLight(0x9bd4ff, 0x5d8d40, 1.15);
-    this.scene.add(hemi);
+    this.hemiLight = new THREE.HemisphereLight(0x9bd4ff, 0x5d8d40, 1.15);
+    this.scene.add(this.hemiLight);
 
     this.keyLight = new THREE.DirectionalLight(0xfff1d2, 2.05);
     this.keyLight.position.set(22, 32, 18);
@@ -383,6 +430,9 @@ export class SiliconAgeEngine {
 
     this.alphaWorld = createAlphaWorldSystem(this.textures.contactShadow);
     this.scene.add(this.alphaWorld.root);
+
+    this.decorations = createDecorationWorldSystem(this.textures.contactShadow);
+    this.scene.add(this.decorations.root);
 
     this.localActor = createLayeredChibiActor(this.textures.contactShadow);
     this.scene.add(this.localActor.group);
@@ -656,7 +706,7 @@ export class SiliconAgeEngine {
         this.targetCameraPitch = THREE.MathUtils.clamp(
           this.targetCameraPitch + dy * sens * 0.65,
           0.12,
-          1.15,
+          this.cameraMode === 'topdown' ? 1.48 : 1.15,
         );
       }
       this.dragStartX = e.clientX;
@@ -675,6 +725,14 @@ export class SiliconAgeEngine {
   private onWheel = (e: WheelEvent) => {
     if (this.phase !== 'playing' || this.activeNpcId) return;
     e.preventDefault();
+    if (this.cameraMode === 'topdown') {
+      this.targetCameraDist = THREE.MathUtils.clamp(
+        this.targetCameraDist + e.deltaY * 0.03,
+        18,
+        42,
+      );
+      return;
+    }
     const nextDist = THREE.MathUtils.clamp(this.targetCameraDist + e.deltaY * 0.015, 0.2, 34.0);
     this.targetCameraDist = nextDist;
     const nextMode = cameraModeFromDistance(nextDist);
@@ -697,10 +755,44 @@ export class SiliconAgeEngine {
     this.renderer.setSize(width, height);
   }
 
-  public showToast(msg: string, duration = 3.2) {
+  public showToast(msg: string, duration = 3.2, accentHex: string | null = null) {
     this.toastText = msg;
     this.toastTimer = duration;
+    this.toastAccentHex = accentHex;
+    this.toastKey += 1;
     this.emitHud();
+  }
+
+  /**
+   * Regra da testemunha (grupo): destruiu decoração do grupo X ou matou
+   * vivo do grupo X na frente de personagem/criatura do grupo X, eles
+   * viram inimigos do player (persistente na sessão) e o feed avisa.
+   */
+  private applyDestructionWitness(events: DestructionEvent[]) {
+    if (events.length === 0) return;
+    const witnesses = [
+      ...this.npcs.witnesses(),
+      ...this.alphaWorld.witnesses(),
+      ...this.slimes.witnesses(),
+    ];
+    for (const event of events) {
+      const res = applyWitnessHostility(event, witnesses);
+      if (res.newlyHostileIds.length === 0) continue;
+      const ids = new Set(res.newlyHostileIds);
+      const groups = new Set(res.groupsTurned);
+      this.npcs.turnHostile(ids, groups);
+      this.alphaWorld.turnHostile(ids, groups);
+      this.slimes.turnHostile(ids, groups);
+      for (const group of res.groupsTurned) {
+        if (!this.hostileGroups.has(group)) {
+          this.hostileGroups.add(group);
+          this.showToast(groupTurnedMessage(group), 4);
+        }
+      }
+      for (const w of witnesses) {
+        if (ids.has(w.id)) w.hostile = true;
+      }
+    }
   }
 
   public setLocalUid(uid: string) {
@@ -756,6 +848,10 @@ export class SiliconAgeEngine {
       if (profile?.specializationId === 'cavaleiro') this.ownedSaddle = true;
     } catch { /* sem perfil Alpha: adulto */ }
     this.mounted = false;
+    this.hp = this.maxHp;
+    this.isDead = false;
+    this.deathFallT = 0;
+    this.playerLiving = createLiving('player', this.maxHp);
     this.alphaWorld.setHorseSaddled(this.ownedSaddle);
 
     const region = REGIONS[slot.region] || REGIONS.meadow;
@@ -822,7 +918,7 @@ export class SiliconAgeEngine {
 
     // Priority 2: Talk to Nearby NPC (Bram, Hilda, Orin, Vargas)
     const npc = findNearbyNpc(this.player.x, this.player.z, this.location);
-    if (npc) {
+    if (npc && this.npcs.isNpcAlive(npc.id)) {
       this.exitMouseLock();
       this.keys.clear();
       this.activeNpcId = npc.id;
@@ -869,8 +965,7 @@ export class SiliconAgeEngine {
   }
 
   public activatePlazaBeacon() {
-    const curIdx = BEACON_ORDER.indexOf(this.worldGlobal.beaconColor);
-    const nextColor = BEACON_ORDER[(curIdx + 1) % BEACON_ORDER.length];
+    const nextColor = nextBeaconColor(this.worldGlobal.beaconColor);
     const pal = BEACON_PALETTE[nextColor];
     const msg = `${this.characterName} sintonizou o Farol Silícico em ${pal.label}!`;
 
@@ -887,14 +982,18 @@ export class SiliconAgeEngine {
     this.camShakeTrauma = Math.min(1, this.camShakeTrauma + 0.3);
     this.spawnBurst(
       PLAZA_BEACON.x,
-      groundHeightAt(PLAZA_BEACON.x, PLAZA_BEACON.z, 'overworld') + 2.5,
+      groundHeightAt(PLAZA_BEACON.x, PLAZA_BEACON.z, 'overworld') + 3.6,
       PLAZA_BEACON.z,
-      24,
+      30,
       pal.num,
       5.2,
       0.85,
     );
-    this.showToast(`Farol Silícico alterado para ${pal.label}!`);
+    this.showToast(
+      `Farol Silícico sintonizado: ${pal.label} — todo o mundo vê a nova cor!`,
+      3.6,
+      pal.hex,
+    );
 
     this.onWorldImpact?.({
       kind: 'beacon_pulse',
@@ -1056,7 +1155,7 @@ export class SiliconAgeEngine {
     this.hp = result.state.hp;
     this.meat = result.meatCount;
     this.audio.playJump();
-    this.showToast('Você comeu carne: fome restaurada (+10 HP).');
+    this.showToast(`Você comeu carne: fome em ${Math.round(this.hunger)}% (+10 HP).`, 3.2, '#f59e0b');
     this.emitHud();
   }
 
@@ -1139,7 +1238,7 @@ export class SiliconAgeEngine {
   }
 
   public cycleCameraMode() {
-    const order: CameraMode[] = ['third', 'first', 'tactical'];
+    const order: CameraMode[] = ['third', 'first', 'tactical', 'topdown'];
     const next = order[(order.indexOf(this.cameraMode) + 1) % order.length];
     this.setCameraMode(next);
   }
@@ -1289,13 +1388,18 @@ export class SiliconAgeEngine {
       const pal = BEACON_PALETTE[next.beaconColor];
       this.spawnBurst(
         PLAZA_BEACON.x,
-        groundHeightAt(PLAZA_BEACON.x, PLAZA_BEACON.z, 'overworld') + 2.5,
+        groundHeightAt(PLAZA_BEACON.x, PLAZA_BEACON.z, 'overworld') + 3.6,
         PLAZA_BEACON.z,
-        20,
+        24,
         pal.num,
         4.6,
         0.78,
       );
+      // Se o evento do feed não chegar, o jogador ainda fica sabendo;
+      // se chegar, o toast dele (com o nome de quem sintonizou) sobrescreve.
+      if (this.phase === 'playing') {
+        this.showToast(`O Farol Silícico mudou para ${pal.label}.`, 3.2, pal.hex);
+      }
     }
     this.emitHud();
   }
@@ -1311,7 +1415,7 @@ export class SiliconAgeEngine {
             this.spawnBurst(this.player.x, this.player.y + 1.6, this.player.z, 22, 0xfbbf24, 4.4, 0.68);
             this.showToast(ev.message, 4.0);
           } else if (ev.kind === 'beacon_pulse') {
-            this.showToast(ev.message, 3.2);
+            this.showToast(ev.message, 3.6, ev.accentHex);
           }
         }
       }
@@ -1341,6 +1445,62 @@ export class SiliconAgeEngine {
   public triggerTouchAttack() {
     this.audio.unlock();
     this.attackQueued = true;
+  }
+
+  private gainXp(amount: number) {
+    this.xp += amount;
+    while (this.xp >= this.level * 100) {
+      this.xp -= this.level * 100;
+      this.level++;
+    }
+  }
+
+  /** Dano ao player (contato de slime/NPC provocado/criatura hostil). */
+  private damagePlayer(amount: number) {
+    if (amount <= 0 || this.isDead || this.phase !== 'playing') return;
+    const nowMs = Date.now();
+    if (nowMs < this.invulnerableUntilMs) return;
+    this.invulnerableUntilMs = nowMs + 650;
+    this.lastDamageAtMs = nowMs;
+    this.hp -= amount;
+    this.camShakeTrauma = Math.min(1, this.camShakeTrauma + 0.3);
+    this.spawnBurst(this.player.x, this.player.y + 1.2, this.player.z, 8, 0xef4444, 3.6, 0.5);
+    if (this.hp <= 0) this.startPlayerDeath();
+    this.emitHud();
+  }
+
+  private startPlayerDeath() {
+    if (this.isDead) return;
+    this.hp = 0;
+    this.isDead = true;
+    this.deathFallT = 0;
+    this.mounted = false;
+    this.activeNpcId = null;
+    const nowMs = Date.now();
+    this.playerLiving.hp = 0;
+    this.playerLiving.alive = false;
+    this.playerLiving.respawnAtMs = nowMs + 4_000;
+    this.spawnBurst(this.player.x, this.player.y + 1.0, this.player.z, 26, 0xef4444, 5.0, 0.8);
+    this.showToast('Você morreu! Renascendo na Vila da Pradaria...', 4);
+    this.emitHud();
+  }
+
+  private respawnPlayer() {
+    const spawn = REGIONS.meadow;
+    this.location = 'overworld';
+    this.currentRegion = 'meadow';
+    this.player = createInitialPlayerState(spawn.spawnX, spawn.spawnZ, spawn.spawnFacing, 'overworld');
+    this.camLookTarget.set(this.player.x, this.player.y + 1.35, this.player.z);
+    this.hp = this.maxHp;
+    this.hunger = Math.max(this.hunger, 60);
+    this.isDead = false;
+    this.deathFallT = 0;
+    this.playerLiving = createLiving('player', this.maxHp);
+    this.invulnerableUntilMs = Date.now() + 1_500;
+    this.spawnBurst(this.player.x, this.player.y + 1.4, this.player.z, 22, 0x34d399, 4.4, 0.7);
+    this.showToast('Você renasceu na Vila da Pradaria com HP cheio!');
+    this.onProgressChange?.(this.getCurrentCharacterSnapshot());
+    this.emitHud();
   }
 
   private spawnBurst(
@@ -1401,7 +1561,7 @@ export class SiliconAgeEngine {
   }
 
   private readMovementInput(): MovementInput {
-    if (this.activeNpcId || this.pendingTeleport) {
+    if (this.activeNpcId || this.pendingTeleport || this.isDead) {
       this.jumpQueued = false;
       this.dashQueued = false;
       this.attackQueued = false;
@@ -1485,7 +1645,7 @@ export class SiliconAgeEngine {
       level: this.level,
       xp: this.xp,
       xpToNext: this.level * 100,
-      hp: this.hp,
+      hp: Math.max(0, Math.round(this.hp)),
       maxHp: this.maxHp,
       gold: this.gold,
       slimesDefeated: this.slimesDefeated,
@@ -1521,10 +1681,24 @@ export class SiliconAgeEngine {
       worldFeed: this.worldFeed,
       transitionFade: this.transitionFade,
       toastText: this.toastText,
+      toastAccentHex: this.toastAccentHex,
+      toastKey: this.toastKey,
       hunger: Math.round(this.hunger),
       meat: this.meat,
       mounted: this.mounted,
       ownedSaddle: this.ownedSaddle,
+      isDead: this.isDead,
+      respawnInSec: this.isDead
+        ? respawnInSec(this.playerLiving, Date.now())
+        : 0,
+      zoneName:
+        this.location === 'overworld'
+          ? zoneAt(this.player.x, this.player.z).name
+          : locLabel,
+      groundId:
+        this.location === 'overworld'
+          ? zoneAt(this.player.x, this.player.z).groundId
+          : undefined,
     });
   }
 
@@ -1581,7 +1755,7 @@ export class SiliconAgeEngine {
       }
       const dir = resolveSpriteDirection(entry.state.facingAngle, this.cameraYaw);
       const gy = groundHeightAt(entry.state.x, entry.state.z, entry.location);
-      entry.actor.update(entry.state, dir, this.camera, gy, entry.appearance, sameLocation);
+      entry.actor.update(entry.state, dir, this.camera, gy, entry.appearance, sameLocation, { topDown: this.cameraMode === 'topdown' });
     }
   }
 
@@ -1598,7 +1772,7 @@ export class SiliconAgeEngine {
     }
 
     const npc = findNearbyNpc(this.player.x, this.player.z, this.location);
-    if (npc) {
+    if (npc && this.npcs.isNpcAlive(npc.id)) {
       this.nearbyPrompt = {
         kind: 'npc',
         id: npc.id,
@@ -1609,12 +1783,12 @@ export class SiliconAgeEngine {
     }
 
     if (isNearPlazaBeacon(this.player.x, this.player.z, this.location)) {
-      const pal = BEACON_PALETTE[this.worldGlobal.beaconColor];
+      const prompt = beaconPrompt(this.worldGlobal.beaconColor);
       this.nearbyPrompt = {
         kind: 'beacon',
         id: 'plaza_beacon',
-        label: 'Ativar Farol Silícico (Mundo)',
-        sublabel: `Cor atual: ${pal.label}`,
+        label: prompt.label,
+        sublabel: prompt.sublabel,
       };
       return;
     }
@@ -1635,7 +1809,7 @@ export class SiliconAgeEngine {
 
       if (this.toastTimer > 0) {
         this.toastTimer = Math.max(0, this.toastTimer - rawDt);
-        if (this.toastTimer === 0) this.toastText = null;
+        if (this.toastTimer === 0) { this.toastText = null; this.toastAccentHex = null; }
       }
 
       // Smooth fade curtain for doorway teleports between 2D exteriors & Interior Pockets!
@@ -1658,7 +1832,7 @@ export class SiliconAgeEngine {
         this.emitHud();
       }
 
-      this.world.update(this.elapsed, dt, this.camera, this.location);
+      this.world.update(this.elapsed, dt, this.camera, this.location, this.cameraMode === 'topdown', this.sceneBgColor);
       this.slimes.root.visible = this.location === 'overworld';
       this.worldContent.update(this.elapsed, this.camera, this.location, this.currentRegion);
 
@@ -1689,8 +1863,8 @@ export class SiliconAgeEngine {
           this.appearance,
           true,
         );
-        this.slimes.update(dt, this.elapsed, this.camera);
-        this.npcs.update(this.elapsed, this.camera, 'overworld');
+        this.slimes.update(dt, this.elapsed, this.camera, this.player, false);
+        this.npcs.update(dt, this.elapsed, this.camera, 'overworld', this.player, false);
       } else {
         const input = this.readMovementInput();
         if (this.cameraMode === 'first') {
@@ -1704,7 +1878,26 @@ export class SiliconAgeEngine {
           { hunger: this.hunger, hp: this.hp, maxHp: this.maxHp }, dt,
         );
         this.hunger = survival.hunger;
-        this.hp = survival.hp;
+        if (this.hunger <= 25 && !this.hungerWarned && !this.isDead) {
+          this.hungerWarned = true;
+          this.showToast(
+            this.meat > 0
+              ? 'Você está com fome! Coma a carne do bolso no HUD.'
+              : 'Você está com fome! Derrote criaturas para dropar carne.',
+            4,
+            '#f59e0b',
+          );
+        } else if (this.hunger > 45) {
+          this.hungerWarned = false;
+        }
+        if (!this.isDead) {
+          this.hp = survival.hp;
+          if (this.hp <= 0) this.startPlayerDeath();
+        }
+        if (this.isDead) {
+          this.deathFallT = Math.min(1, this.deathFallT + dt * 2);
+          if (Date.now() >= this.playerLiving.respawnAtMs) this.respawnPlayer();
+        }
         // Alpha 1.0 montaria: cavalo comandado anda mais rápido.
         if (this.mounted && (input.moveX !== 0 || input.moveZ !== 0) && this.location === 'overworld') {
           const boost = (input.sprint ? 7.5 : 4.5) * dt;
@@ -1732,6 +1925,12 @@ export class SiliconAgeEngine {
           const nextReg = detectRegionAt(this.player.x, this.player.z);
           if (nextReg !== this.currentRegion) {
             this.currentRegion = nextReg;
+            const arrived = REGIONS[nextReg];
+            this.showToast(
+              `Você entrou em ${arrived.name} — ${arrived.subtitle}`,
+              3.6,
+              arrived.accentHex,
+            );
             this.onProgressChange?.(this.getCurrentCharacterSnapshot());
           }
           const regDef = REGIONS[this.currentRegion];
@@ -1745,7 +1944,28 @@ export class SiliconAgeEngine {
 
         this.sceneBgColor.lerp(this.targetBgColor, Math.min(1, dt * 3.0));
         this.sceneFogColor.lerp(this.targetFogColor, Math.min(1, dt * 3.0));
-        (this.scene.fog as THREE.Fog).color.copy(this.sceneFogColor);
+        const fog = this.scene.fog as THREE.Fog;
+        fog.color.copy(this.sceneFogColor);
+        // Clima de luz por bioma/interior, interpolado junto do céu/fog.
+        const lighting =
+          this.location !== 'overworld'
+            ? REGION_LIGHTING.interior
+            : inSea
+              ? REGION_LIGHTING.sea
+              : REGION_LIGHTING[this.currentRegion];
+        const lightAlpha = Math.min(1, dt * 2.2);
+        this.hemiLight.color.lerp(this._lightTmp.setHex(lighting.hemiSky), lightAlpha);
+        this.hemiLight.groundColor.lerp(
+          this._lightTmp.setHex(lighting.hemiGround),
+          lightAlpha,
+        );
+        this.hemiLight.intensity +=
+          (lighting.hemiInt - this.hemiLight.intensity) * lightAlpha;
+        this.keyLight.color.lerp(this._lightTmp.setHex(lighting.key), lightAlpha);
+        this.keyLight.intensity +=
+          (lighting.keyInt - this.keyLight.intensity) * lightAlpha;
+        fog.near += (lighting.fogNear - fog.near) * lightAlpha;
+        fog.far += (lighting.fogFar - fog.far) * lightAlpha;
 
         if (events.footstep) {
           this.audio.playFootstep(this.player.animState === 'run');
@@ -1857,7 +2077,13 @@ export class SiliconAgeEngine {
                   },
                 });
                 this.onProgressChange?.(this.getCurrentCharacterSnapshot());
-              } else {
+                this.applyDestructionWitness(
+                  combat.defeatedEntities.map((e) => ({
+                    group: e.group, x: e.x, z: e.z,
+                    location: 'overworld' as const, kind: e.kind, victimId: e.id,
+                  })),
+                );
+              } else if (combat.hits === 0) {
                 const sx = this.player.x + Math.sin(this.player.facingAngle) * 1.35;
                 const sz = this.player.z + Math.cos(this.player.facingAngle) * 1.35;
                 this.spawnBurst(
@@ -1870,6 +2096,108 @@ export class SiliconAgeEngine {
                   0.28,
                 );
               }
+            }
+            // Vivos matáveis: NPC/personagem (qualquer location) e
+            // criaturas/árvores vivas (overworld) também apanham.
+            const npcCombat = this.npcs.applyPlayerAttack(
+              this.player.x, this.player.z, this.player.facingAngle,
+              itemSpec.damage, itemSpec.reach, this.location,
+            );
+            if (npcCombat.hits > 0) {
+              this.camShakeTrauma = Math.min(1, this.camShakeTrauma + 0.22);
+              for (const hp of npcCombat.hitPositions) {
+                this.spawnBurst(hp.x, hp.y, hp.z, 9, hp.colorHex, 4.2, 0.52);
+              }
+            }
+            if (npcCombat.defeated > 0) {
+              this.gold += npcCombat.drops.gold;
+              this.meat += npcCombat.drops.meat;
+              this.gainXp(npcCombat.drops.xp);
+              this.showToast(
+                `${npcCombat.defeatedNames.join(', ')} caiu! Drop: +${npcCombat.drops.gold} ouro, +${npcCombat.drops.xp} XP (respawna logo).`,
+              );
+              this.onProgressChange?.(this.getCurrentCharacterSnapshot());
+              this.applyDestructionWitness(
+                npcCombat.defeatedEntities.map((e) => ({
+                  group: e.group, x: e.x, z: e.z,
+                  location: e.location, kind: e.kind, victimId: e.id,
+                })),
+              );
+            }
+            if (this.location === 'overworld') {
+              const alphaCombat = this.alphaWorld.applyPlayerAttack(
+                this.player.x, this.player.z, this.player.facingAngle,
+                itemSpec.damage, itemSpec.reach, this.mounted,
+              );
+              if (alphaCombat.hits > 0) {
+                this.camShakeTrauma = Math.min(1, this.camShakeTrauma + 0.22);
+                for (const hp of alphaCombat.hitPositions) {
+                  this.spawnBurst(hp.x, hp.y, hp.z, 9, hp.colorHex, 4.2, 0.52);
+                }
+              }
+              if (alphaCombat.defeated > 0) {
+                this.gold += alphaCombat.drops.gold;
+                this.meat += alphaCombat.drops.meat;
+                this.gainXp(alphaCombat.drops.xp);
+                this.showToast(
+                  `Drop: +${alphaCombat.drops.meat} carne, +${alphaCombat.drops.gold} ouro, +${alphaCombat.drops.xp} XP.`,
+                );
+                this.onProgressChange?.(this.getCurrentCharacterSnapshot());
+              }
+              if (alphaCombat.materialDrops.madeira > 0) {
+                this.materials.madeira += alphaCombat.materialDrops.madeira;
+                this.gainXp(alphaCombat.materialDrops.xp);
+                this.showToast(
+                  `Árvore derrubada! +${alphaCombat.materialDrops.madeira} madeira (total ${this.materials.madeira}).`,
+                );
+              }
+              this.applyDestructionWitness(
+                alphaCombat.defeatedEntities.map((e) => ({
+                  group: e.group, x: e.x, z: e.z,
+                  location: 'overworld' as const, kind: e.kind, victimId: e.id,
+                })),
+              );
+              if (this.mounted && !this.alphaWorld.horseAlive()) {
+                this.mounted = false;
+                this.showToast('Seu cavalo caiu! Ele respawna na pradaria.');
+              }
+            }
+            // Decoração (duração, não vida): ataque acerta no mundo
+            // aberto e nos interiores — bancada, banco, árvore, pedra...
+            const decorCombat = this.decorations.applyPlayerAttack(
+              this.player.x, this.player.z, this.player.facingAngle,
+              itemSpec.damage, itemSpec.reach, this.location,
+            );
+            if (decorCombat.hits > 0) {
+              this.camShakeTrauma = Math.min(1, this.camShakeTrauma + 0.18);
+              for (const hp of decorCombat.hitPositions) {
+                this.spawnBurst(hp.x, hp.y, hp.z, 7, hp.colorHex, 3.6, 0.45);
+              }
+            }
+            if (decorCombat.broken.length > 0) {
+              const d = decorCombat.drops;
+              this.materials.madeira += d.madeira;
+              this.materials.pedra += d.pedra;
+              this.materials.cristal += d.cristal;
+              this.gold += d.gold;
+              this.gainXp(d.xp);
+              const parts = [
+                d.madeira > 0 ? `+${d.madeira} madeira` : '',
+                d.pedra > 0 ? `+${d.pedra} pedra` : '',
+                d.cristal > 0 ? `+${d.cristal} cristal` : '',
+                d.gold > 0 ? `+${d.gold} ouro` : '',
+              ].filter(Boolean).join(', ');
+              this.showToast(
+                `${decorCombat.broken.map((b) => b.label).join(', ')} quebrou!${parts ? ` Drop: ${parts}.` : ''}`,
+              );
+              this.onProgressChange?.(this.getCurrentCharacterSnapshot());
+              this.applyDestructionWitness(
+                decorCombat.broken.map((b) => ({
+                  group: b.group, x: b.x, z: b.z,
+                  location: b.location, kind: 'decoration' as const,
+                  victimId: b.instanceId,
+                })),
+              );
             }
           }
         }
@@ -1934,6 +2262,7 @@ export class SiliconAgeEngine {
         this.keyLight.target.position.set(this.player.x, this.player.y, this.player.z);
 
         this.lastDirection = resolveSpriteDirection(this.player.facingAngle, this.cameraYaw);
+        const topDown = this.cameraMode === 'topdown';
         this.localActor.update(
           this.player,
           this.lastDirection,
@@ -1941,13 +2270,27 @@ export class SiliconAgeEngine {
           groundY,
           this.appearance,
           this.cameraMode !== 'first',
+          {
+            topDown,
+            fallT: this.deathFallT,
+            flash: Date.now() - this.lastDamageAtMs < 180,
+          },
         );
 
+        let contactDamage = 0;
         if (this.location === 'overworld') {
-          this.slimes.update(dt, this.elapsed, this.camera);
+          contactDamage += this.slimes.update(
+            dt, this.elapsed, this.camera, this.player, topDown,
+          ).damageToPlayer;
         }
-        this.alphaWorld.update(dt, this.elapsed, this.camera, this.location, this.player, this.mounted);
-        this.npcs.update(this.elapsed, this.camera, this.location);
+        contactDamage += this.alphaWorld.update(
+          dt, this.elapsed, this.camera, this.location, this.player, this.mounted, topDown,
+        ).damageToPlayer;
+        contactDamage += this.npcs.update(
+          dt, this.elapsed, this.camera, this.location, this.player, topDown,
+        ).damageToPlayer;
+        this.decorations.update(dt, this.camera, this.location, topDown);
+        if (contactDamage > 0) this.damagePlayer(contactDamage);
         this.updateRemoteActors(dt);
         this.updateProximityPrompts();
       }
@@ -2010,6 +2353,7 @@ export class SiliconAgeEngine {
     this.npcs.dispose();
     this.worldContent.dispose();
     this.alphaWorld.dispose();
+    this.decorations.dispose();
     this.slimes.dispose();
     this.world.dispose();
     this.textures.dispose();

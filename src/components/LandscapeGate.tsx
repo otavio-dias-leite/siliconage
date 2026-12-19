@@ -19,15 +19,15 @@ export function LandscapeGate() {
   }, []);
   if (!portrait) return null;
   return (
-    <div className="fixed inset-0 z-[100] flex flex-col items-center justify-center gap-4 bg-black text-center p-8" role="alert">
-      <RotateCcw className="w-14 h-14 text-red-500 animate-pulse" />
+    <div className="sa-backdrop fixed inset-0 z-[100] flex flex-col items-center justify-center gap-4 text-center p-8" role="alert">
+      <RotateCcw className="sa-bob w-14 h-14 text-red-500" />
       <h2 className="text-2xl font-extrabold text-white uppercase tracking-wider">Gire o aparelho</h2>
       <p className="text-sm text-stone-300 max-w-xs">
         O Silicon Age Alpha 1.0 joga somente na horizontal (paisagem), para o joystick, o chat e o mundo caberem na tela.
       </p>
       <button
         type="button"
-        className="ink-cta px-5 py-3 rounded font-extrabold text-white uppercase text-sm"
+        className="ink-cta cursor-pointer px-5 py-3 rounded-2xl font-extrabold text-white uppercase text-sm"
         onClick={() => {
           const el = document.documentElement as HTMLElement & { requestFullscreen?: () => Promise<void> };
           void el.requestFullscreen?.().then(() =>

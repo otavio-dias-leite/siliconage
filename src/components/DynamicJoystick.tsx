@@ -39,14 +39,14 @@ export function DynamicJoystick({ onMove }: { onMove: (x: number, z: number, spr
       {knob ? (
         <>
           <div
-            className="fixed rounded-full border-2 border-red-500/80 bg-black/50"
+            className="fixed rounded-full border-2 border-red-500/80 bg-black/45 shadow-[inset_0_0_24px_rgba(214,40,57,0.35)]"
             style={{
               width: `${RADIUS_VMIN * 2}vmin`, height: `${RADIUS_VMIN * 2}vmin`,
               left: knob.x, top: knob.y, transform: 'translate(-50%,-50%)',
             }}
           />
           <div
-            className="fixed rounded-full border-2 border-black bg-red-600 shadow-lg"
+            className="fixed rounded-full border-2 border-black bg-gradient-to-b from-red-500 to-red-800 shadow-[inset_0_2px_0_rgba(255,195,195,0.45),0_4px_0_rgba(16,14,20,0.55)]"
             style={{
               width: '8vmin', height: '8vmin',
               left: knob.x + knob.dx, top: knob.y + knob.dy, transform: 'translate(-50%,-50%)',

@@ -14,6 +14,7 @@ import {
 } from '../game/LayeredChibiActor';
 import { REGIONS } from '../game/WorldRegions';
 import { SchoolPicker, type AlphaCreationChoices } from './SchoolPicker';
+import { AlphaSprite } from './SpriteArt';
 import type { FirebasePersonaPreset } from '../game/FirebasePersonas';
 import type {
   CharacterAppearance,
@@ -62,7 +63,7 @@ const EYE_OPTIONS: Array<{ id: EyeTone; label: string; swatch: string }> = [
 
 function LayeredPreviewCanvas({
   appearance,
-  size = 220,
+  size = 320,
 }: {
   appearance: CharacterAppearance;
   size?: number;
@@ -113,9 +114,47 @@ function LayeredPreviewCanvas({
       ref={canvasRef}
       width={512}
       height={512}
-      style={{ width: size, height: size }}
-      className="mx-auto block drop-shadow-[0_6px_8px_rgba(0,0,0,0.5)]"
+      style={{ width: '100%', maxWidth: size, aspectRatio: '1 / 1' }}
+      className="mx-auto block drop-shadow-[0_10px_14px_rgba(0,0,0,0.6)]"
     />
+  );
+}
+
+/** Amostras grandes e clicáveis de aparência (cabelo / olhos). */
+function AppearanceSwatches<T extends string>({
+  label,
+  options,
+  value,
+  onPick,
+}: {
+  label: string;
+  options: Array<{ id: T; label: string; swatch: string }>;
+  value: T;
+  onPick: (id: T) => void;
+}) {
+  return (
+    <section aria-label={label}>
+      <span className="sa-section-label text-sm text-stone-100 mb-3">{label}</span>
+      <div className="grid grid-cols-2 gap-3">
+        {options.map((opt) => (
+          <button
+            key={opt.id}
+            type="button"
+            data-selected={value === opt.id}
+            aria-pressed={value === opt.id}
+            onClick={() => onPick(opt.id)}
+            className="sa-card cursor-pointer rounded-2xl px-3 py-3 text-sm font-extrabold text-stone-100 flex items-center gap-3"
+          >
+            <span
+              className="sa-swatch h-10 w-10 shrink-0 rounded-full"
+              data-selected={value === opt.id}
+              style={{ backgroundColor: opt.swatch }}
+            />
+            <span className="text-left leading-tight">{opt.label}</span>
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -183,341 +222,317 @@ export function CharacterSelectScreen({
 
   return (
     <div
-      className="fixed inset-0 z-30 flex flex-col justify-between bg-black/55 p-4 sm:p-8 overflow-y-auto"
+      className="sa-backdrop fixed inset-0 z-30 flex flex-col px-3 py-3 sm:px-6 sm:py-4"
       data-testid="character-select-screen"
     >
-      {/* Header */}
-      <div className="flex items-center justify-between gap-4 max-w-4xl w-full mx-auto">
-        <button
-          type="button"
-          onClick={onBack}
-          className="ink-button cursor-pointer flex items-center gap-1.5 px-3.5 py-2 rounded text-xs font-bold text-stone-100"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          Menu
-        </button>
+      <div className="mx-auto flex h-full min-h-0 w-full max-w-[1680px] flex-col">
+        {/* Header */}
+        <div className="flex shrink-0 items-center justify-between gap-3">
+          <button
+            type="button"
+            onClick={onBack}
+            className="ink-button cursor-pointer flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-sm font-bold text-stone-100"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Menu
+          </button>
 
-        <div className="text-center">
-          <h2 className="ink-outline-text text-xl sm:text-2xl font-extrabold uppercase tracking-wider text-white">
-            Seleção de Personagem
-          </h2>
-          <p className="text-xs text-stone-200 font-semibold">
-            {accountLabel} · {isOnline ? 'Salvo na Vercel' : 'Salvo Localmente'}
-          </p>
-        </div>
-
-        <div className="ink-panel px-3 py-1.5 rounded text-xs font-bold text-amber-300 font-tabular">
-          Slot {activeIndex + 1} / 4
-        </div>
-      </div>
-
-      {loadError && !loading && (
-        <div
-          role="alert"
-          className="mx-auto mt-4 flex w-full max-w-4xl flex-col items-center gap-3 rounded bg-red-950/95 px-4 py-3 text-center text-xs font-bold text-red-100 shadow"
-        >
-          <span>{loadError}</span>
-          {onRetryLoadSlots && (
-            <button
-              type="button"
-              onClick={onRetryLoadSlots}
-              className="ink-button cursor-pointer rounded px-4 py-2 text-xs font-extrabold uppercase tracking-wider text-white"
-            >
-              Tentar novamente
-            </button>
-          )}
-        </div>
-      )}
-
-      {/* Center Carousel Stage */}
-      <div className="my-auto py-4 max-w-4xl w-full mx-auto flex items-center justify-center gap-3 sm:gap-6">
-        <button
-          type="button"
-          onClick={goPrev}
-          aria-label="Slot anterior"
-          className="ink-button cursor-pointer p-3 rounded-lg text-white shrink-0"
-        >
-          <ChevronLeft className="w-6 h-6" />
-        </button>
-
-        <div className="ink-panel flex-1 max-w-xl rounded-xl p-5 sm:p-7 text-stone-100">
-          {loading ? (
-            <div className="py-16 text-center text-sm text-stone-300">
-              Carregando slots da sua conta...
-            </div>
-          ) : activeSlot && !creating ? (
-            /* EXISTING CHARACTER SLOT */
-            <div className="flex flex-col sm:flex-row items-center gap-6">
-              <div className="w-52 h-52 rounded-lg bg-stone-950/75 border-2 border-stone-700 flex items-center justify-center shrink-0">
-                <LayeredPreviewCanvas
-                  appearance={{
-                    hairTone: activeSlot.hairTone,
-                    eyeTone: activeSlot.eyeTone,
-                    armorId: activeSlot.armorId,
-                    weaponId: activeSlot.weaponId,
-                  }}
-                  size={200}
-                />
-              </div>
-
-              <div className="flex-1 w-full text-center sm:text-left">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
-                  Slot {activeIndex + 1} · Nível {activeSlot.level}
-                </span>
-                <h3 className="text-2xl font-extrabold text-white mt-0.5">
-                  {activeSlot.name}
-                </h3>
-                <p className="text-xs text-stone-300 mt-1">
-                  Região atual:{' '}
-                  <strong className="text-amber-300">
-                    {REGIONS[activeSlot.region]?.name || 'Pradaria Primária'}
-                  </strong>
-                </p>
-                <p className="text-xs text-stone-400 mt-0.5 font-tabular">
-                  Slimes derrotados: {activeSlot.slimesDefeated} · XP: {activeSlot.xp}
-                </p>
-
-                <div className="mt-5 flex flex-col gap-2.5">
-                  <button
-                    type="button"
-                    disabled={enteringWorld}
-                    onClick={() => onContinueCharacter(activeSlot)}
-                    className="ink-cta cursor-pointer flex items-center justify-center gap-2 px-4 py-3 rounded text-sm font-extrabold uppercase tracking-wider text-white disabled:cursor-wait disabled:opacity-60"
-                  >
-                    <Play className="w-4 h-4 fill-current" />
-                    {enteringWorld ? 'Conectando ao mundo…' : 'Continuar Aventura'}
-                  </button>
-
-                  <div className="grid grid-cols-2 gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onOpenWorldMapForSlot(activeSlot)}
-                      className="ink-button cursor-pointer flex items-center justify-center gap-1.5 px-3 py-2 rounded text-xs font-bold text-amber-200"
-                    >
-                      <Compass className="w-3.5 h-3.5" />
-                      Escolher Região
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onDeleteSlot(activeIndex)}
-                      className="ink-button cursor-pointer flex items-center justify-center gap-1.5 px-3 py-2 rounded text-xs font-bold text-red-300"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                      Apagar Slot
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </div>
-          ) : creating ? (
-            /* CHARACTER CREATION INSIDE EMPTY SLOT (UNARMORED BASE LAYER) */
-            <div className="flex flex-col sm:flex-row items-center gap-6">
-              <div className="w-48 h-48 rounded-lg bg-stone-950/75 border-2 border-stone-700 flex flex-col items-center justify-center shrink-0">
-                <LayeredPreviewCanvas
-                  appearance={{
-                    hairTone,
-                    eyeTone,
-                    armorId,
-                    weaponId,
-                  }}
-                  size={180}
-                />
-                <span className="text-[10px] uppercase tracking-wider text-stone-400 -mt-3 pb-1">
-                  Base sem armadura
-                </span>
-              </div>
-
-              <div className="flex-1 w-full space-y-3.5">
-                <h3 className="text-lg font-extrabold text-white">
-                  Criar Personagem — Slot {activeIndex + 1}
-                </h3>
-
-                {personas.length > 0 && (
-                  <section className="w-full">
-                    <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="text-xs font-bold uppercase tracking-wider text-red-300">Modelos do Mundo</span>
-                      <span className="text-[10px] text-stone-500">{personas.length} disponíveis</span>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1">
-                      {personas.map((persona) => (
-                        <button
-                          key={persona.id}
-                          type="button"
-                          onClick={() => {
-                            setSelectedPersonaId(persona.id);
-                            setHairTone(persona.hairTone);
-                            setEyeTone(persona.eyeTone);
-                            setArmorId(persona.armorId);
-                            setWeaponId(persona.weaponId);
-                          }}
-                          className={`rounded border p-2 text-left transition-colors ${selectedPersonaId === persona.id ? 'border-red-400 bg-red-950/40 text-white' : 'border-stone-700 bg-stone-950 text-stone-300 hover:border-stone-500'}`}
-                        >
-                          <span className="block truncate text-xs font-bold">{persona.name}</span>
-                          <span className="mt-0.5 block truncate text-[10px] text-stone-500">{persona.description}</span>
-                          <span className="mt-1 block text-[9px] uppercase tracking-wide text-red-300">
-                            {persona.armorId === 'gothic_plate' ? 'Armadura gótica' : 'Sem armadura'}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  </section>
-                )}
-
-                <SchoolPicker value={alpha} onChange={setAlpha} />
-                <div>
-                  <label htmlFor="char-name-input" className="block text-xs font-bold text-stone-300 mb-1">
-                    Nome do Personagem
-                  </label>
-                  <input
-                    id="char-name-input"
-                    type="text"
-                    maxLength={24}
-                    value={charName}
-                    onChange={(e) => setCharName(e.target.value)}
-                    placeholder="Ex: Lyra ou Kael"
-                    className="w-full px-3 py-2 rounded bg-stone-950 border-2 border-stone-700 text-sm text-white focus:border-red-400 focus:outline-none"
-                  />
-                </div>
-
-                <div>
-                  <span className="block text-xs font-bold text-stone-300 mb-1.5">
-                    Tom de Cabelo
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {HAIR_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setHairTone(opt.id)}
-                        className={`cursor-pointer px-2.5 py-1.5 rounded text-xs font-bold border-2 flex items-center justify-center gap-1.5 ${
-                          hairTone === opt.id
-                            ? 'border-red-400 bg-stone-800 text-white'
-                            : 'border-stone-700 bg-stone-950 text-stone-400'
-                        }`}
-                      >
-                        <span
-                          className="w-2.5 h-2.5 rounded-full border border-white/40 shrink-0"
-                          style={{ backgroundColor: opt.swatch }}
-                        />
-                        <span>{opt.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <span className="block text-xs font-bold text-stone-300 mb-1.5">
-                    Cor dos Olhos
-                  </span>
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {EYE_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setEyeTone(opt.id)}
-                        className={`cursor-pointer px-2.5 py-1.5 rounded text-xs font-bold border-2 flex items-center justify-center gap-1.5 ${
-                          eyeTone === opt.id
-                            ? 'border-red-400 bg-stone-800 text-white'
-                            : 'border-stone-700 bg-stone-950 text-stone-400'
-                        }`}
-                      >
-                        <span
-                          className="w-2.5 h-2.5 rounded-full border border-white/40 shrink-0"
-                          style={{ backgroundColor: opt.swatch }}
-                        />
-                        <span>{opt.label}</span>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {error && (
-                  <p role="alert" className="text-xs font-bold text-red-400">
-                    {error}
-                  </p>
-                )}
-
-                <div className="flex gap-2 pt-1">
-                  <button
-                    type="button"
-                    disabled={saving}
-                    onClick={handleConfirmCreate}
-                    className="ink-cta flex-1 cursor-pointer py-2.5 rounded text-xs font-extrabold uppercase tracking-wider text-white disabled:opacity-60"
-                  >
-                    {saving ? 'Salvando...' : 'Confirmar e Escolher Região'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCreating(false)}
-                    className="ink-button cursor-pointer px-3.5 py-2.5 rounded text-xs font-bold text-stone-300"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              </div>
-            </div>
-          ) : (
-            /* BLANK / EMPTY SLOT (ALL SLOTS START EMPTY FOR NEW ACCOUNTS!) */
-            <div className="py-10 text-center flex flex-col items-center">
-              <div className="w-28 h-28 rounded-xl border-2 border-dashed border-stone-600 bg-stone-950/50 flex items-center justify-center mb-4">
-                <Plus className="w-10 h-10 text-stone-500" />
-              </div>
-              <h3 className="text-xl font-extrabold text-white">
-                Slot {activeIndex + 1} em Branco
-              </h3>
-              <p className="mt-1.5 text-xs text-stone-400 max-w-xs">
-                Nenhum personagem salvo neste espaço. Crie um novo viajante sem armadura e escolha sua região de partida.
+          <div className="flex items-center gap-3 text-center">
+            <AlphaSprite assetKey="creatures.slime" size={52} className="sa-bob hidden lg:inline-block" />
+            <div>
+              <h2 className="ink-outline-text text-xl sm:text-3xl font-extrabold uppercase tracking-wider text-white leading-none">
+                {creating ? 'Criar Personagem' : 'Seleção de Personagem'}
+              </h2>
+              <p className="mt-1 text-xs sm:text-sm text-stone-200 font-semibold">
+                {accountLabel} · {isOnline ? 'Salvo na Vercel' : 'Salvo Localmente'}
               </p>
+            </div>
+            <AlphaSprite assetKey="creatures.dragao_bebe" size={52} className="sa-bob hidden lg:inline-block" />
+          </div>
+
+          <div className="ink-panel px-3.5 py-2 rounded-xl text-sm font-bold text-amber-300 font-tabular">
+            Slot {activeIndex + 1} / 4
+          </div>
+        </div>
+
+        {loadError && !loading && (
+          <div
+            role="alert"
+            className="mt-3 flex w-full shrink-0 flex-col items-center gap-3 rounded-2xl border-2 border-red-500 bg-red-950/95 px-4 py-3 text-center text-sm font-bold text-red-100 shadow"
+          >
+            <span>{loadError}</span>
+            {onRetryLoadSlots && (
               <button
                 type="button"
-                onClick={() => {
-                  setCreating(true);
-                  setError(null);
-                }}
-                className="ink-cta mt-6 cursor-pointer flex items-center gap-2 px-6 py-3 rounded text-sm font-extrabold uppercase tracking-wider text-white"
+                onClick={onRetryLoadSlots}
+                className="ink-button cursor-pointer rounded-lg px-4 py-2 text-sm font-extrabold uppercase tracking-wider text-white"
               >
-                <Plus className="w-4 h-4" />
-                Criar Personagem
+                Tentar novamente
               </button>
-            </div>
-          )}
+            )}
+          </div>
+        )}
+
+        {/* Palco central largo */}
+        <div className="mt-3 flex min-h-0 flex-1 items-stretch gap-2 sm:gap-4">
+          <button
+            type="button"
+            onClick={goPrev}
+            aria-label="Slot anterior"
+            className="ink-button cursor-pointer self-center p-3 rounded-xl text-white shrink-0"
+          >
+            <ChevronLeft className="w-7 h-7" />
+          </button>
+
+          <div className="sa-panel min-h-0 min-w-0 flex-1 rounded-2xl p-4 sm:p-6 text-stone-100">
+            {loading ? (
+              <div className="flex h-full items-center justify-center py-16 text-center text-base text-stone-300">
+                Carregando slots da sua conta...
+              </div>
+            ) : activeSlot && !creating ? (
+              /* PERSONAGEM EXISTENTE */
+              <div className="sa-scroll grid h-full min-h-0 items-center gap-6 overflow-y-auto pr-1 md:grid-cols-[minmax(260px,420px)_minmax(0,1fr)] lg:gap-10">
+                <div className="sa-stage relative rounded-2xl border-2 border-stone-800 px-4 py-5">
+                  <LayeredPreviewCanvas
+                    appearance={{
+                      hairTone: activeSlot.hairTone,
+                      eyeTone: activeSlot.eyeTone,
+                      armorId: activeSlot.armorId,
+                      weaponId: activeSlot.weaponId,
+                    }}
+                    size={380}
+                  />
+                  <AlphaSprite assetKey="equipables.espada_fogo" size={72} className="absolute bottom-3 right-3 sa-bob" />
+                </div>
+
+                <div className="w-full text-center md:text-left">
+                  <span className="text-sm font-bold uppercase tracking-wider text-emerald-400">
+                    Slot {activeIndex + 1} · Nível {activeSlot.level}
+                  </span>
+                  <h3 className="text-4xl sm:text-5xl font-extrabold text-white mt-1 leading-none">
+                    {activeSlot.name}
+                  </h3>
+                  <p className="text-base text-stone-200 mt-3">
+                    Região atual:{' '}
+                    <strong className="text-amber-300">
+                      {REGIONS[activeSlot.region]?.name || 'Pradaria Primária'}
+                    </strong>
+                  </p>
+                  <p className="text-sm text-stone-400 mt-1 font-tabular">
+                    Slimes derrotados: {activeSlot.slimesDefeated} · XP: {activeSlot.xp}
+                  </p>
+
+                  <div className="mt-7 flex max-w-xl flex-col gap-3">
+                    <button
+                      type="button"
+                      disabled={enteringWorld}
+                      onClick={() => onContinueCharacter(activeSlot)}
+                      className="ink-cta cursor-pointer flex items-center justify-center gap-2 px-6 py-4 rounded-xl text-base font-extrabold uppercase tracking-wider text-white disabled:cursor-wait disabled:opacity-60"
+                    >
+                      <Play className="w-5 h-5 fill-current" />
+                      {enteringWorld ? 'Conectando ao mundo…' : 'Continuar Aventura'}
+                    </button>
+
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => onOpenWorldMapForSlot(activeSlot)}
+                        className="ink-button cursor-pointer flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-bold text-amber-200"
+                      >
+                        <Compass className="w-4 h-4" />
+                        Escolher Região
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onDeleteSlot(activeIndex)}
+                        className="ink-button cursor-pointer flex items-center justify-center gap-2 px-4 py-3 rounded-xl text-sm font-bold text-red-300"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                        Apagar Slot
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : creating ? (
+              /* CRIAÇÃO: preview+nome | escola/faculdade | aparência */
+              <div className="grid h-full min-h-0 gap-5 overflow-y-auto sa-scroll pr-1 md:grid-cols-[290px_minmax(0,1fr)] md:overflow-visible xl:grid-cols-[350px_minmax(0,1fr)] xl:gap-7">
+                {/* Coluna do preview, nome e confirmar — sempre visível */}
+                <div className="flex min-h-0 flex-col gap-4 md:overflow-y-auto md:sa-scroll md:pr-1">
+                  <div className="sa-stage relative rounded-2xl border-2 border-stone-800 px-3 pt-4 pb-2">
+                    <LayeredPreviewCanvas
+                      appearance={{ hairTone, eyeTone, armorId, weaponId }}
+                      size={300}
+                    />
+                    <AlphaSprite assetKey="creatures.lobo" size={64} className="absolute bottom-2 left-2 sa-bob" />
+                    <p className="pb-1 text-center text-[11px] font-bold uppercase tracking-wider text-stone-400">
+                      Base sem armadura · Slot {activeIndex + 1}
+                    </p>
+                  </div>
+
+                  <div>
+                    <label htmlFor="char-name-input" className="sa-section-label text-sm text-stone-100 mb-2.5">
+                      Nome do Personagem
+                    </label>
+                    <input
+                      id="char-name-input"
+                      type="text"
+                      maxLength={24}
+                      value={charName}
+                      onChange={(e) => setCharName(e.target.value)}
+                      placeholder="Ex: Lyra ou Kael"
+                      className="w-full rounded-xl bg-stone-950 border-2 border-stone-600 px-4 py-3.5 text-lg font-bold text-white placeholder:text-stone-500 focus:border-red-400 focus:outline-none"
+                    />
+                  </div>
+
+                  {error && (
+                    <p role="alert" className="rounded-lg bg-red-950/90 px-3 py-2 text-sm font-bold text-red-200">
+                      {error}
+                    </p>
+                  )}
+
+                  <div className="mt-auto flex flex-col gap-2.5 pb-1">
+                    <button
+                      type="button"
+                      disabled={saving}
+                      onClick={handleConfirmCreate}
+                      className="ink-cta cursor-pointer w-full px-5 py-4 rounded-xl text-base font-extrabold uppercase tracking-wider text-white disabled:opacity-60"
+                    >
+                      {saving ? 'Salvando...' : 'Confirmar e Escolher Região'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCreating(false)}
+                      className="ink-button cursor-pointer w-full px-5 py-3 rounded-xl text-sm font-bold text-stone-200"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </div>
+
+                {/* Colunas de escolha com rolagem interna elegante */}
+                <div className="min-h-0 md:overflow-y-auto md:sa-scroll md:pr-2">
+                  <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_330px]">
+                    <SchoolPicker value={alpha} onChange={setAlpha} />
+
+                    <div className="space-y-6">
+                      <AppearanceSwatches
+                        label="Tom de Cabelo"
+                        options={HAIR_OPTIONS}
+                        value={hairTone}
+                        onPick={setHairTone}
+                      />
+                      <AppearanceSwatches
+                        label="Cor dos Olhos"
+                        options={EYE_OPTIONS}
+                        value={eyeTone}
+                        onPick={setEyeTone}
+                      />
+
+                      {personas.length > 0 && (
+                        <section aria-label="Modelos do Mundo">
+                          <span className="sa-section-label text-sm text-stone-100 mb-3">
+                            Modelos do Mundo
+                          </span>
+                          <p className="-mt-1 mb-3 text-xs text-stone-400">{personas.length} disponíveis</p>
+                          <div className="grid grid-cols-1 gap-2.5">
+                            {personas.map((persona) => (
+                              <button
+                                key={persona.id}
+                                type="button"
+                                data-selected={selectedPersonaId === persona.id}
+                                aria-pressed={selectedPersonaId === persona.id}
+                                onClick={() => {
+                                  setSelectedPersonaId(persona.id);
+                                  setHairTone(persona.hairTone);
+                                  setEyeTone(persona.eyeTone);
+                                  setArmorId(persona.armorId);
+                                  setWeaponId(persona.weaponId);
+                                }}
+                                className="sa-card cursor-pointer rounded-2xl px-4 py-3 text-left"
+                              >
+                                <span className="block truncate text-sm font-extrabold text-white">{persona.name}</span>
+                                <span className="mt-0.5 block text-xs leading-snug text-stone-300">{persona.description}</span>
+                                <span className="mt-1.5 block text-[11px] font-bold uppercase tracking-wide text-red-300">
+                                  {persona.armorId === 'gothic_plate' ? 'Armadura gótica' : 'Sem armadura'}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </section>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ) : (
+              /* SLOT EM BRANCO */
+              <div className="sa-scroll flex h-full min-h-0 flex-col items-center justify-center overflow-y-auto py-8 text-center">
+                <div className="relative">
+                  <div className="flex h-36 w-36 items-center justify-center rounded-3xl border-2 border-dashed border-stone-500 bg-stone-950/60">
+                    <Plus className="w-14 h-14 text-stone-400" />
+                  </div>
+                  <AlphaSprite assetKey="creatures.slime" size={72} className="absolute -bottom-4 -right-10 sa-bob" />
+                  <AlphaSprite assetKey="creatures.coelho" size={64} className="absolute -bottom-3 -left-10 sa-bob" />
+                </div>
+                <h3 className="mt-7 text-3xl font-extrabold text-white">
+                  Slot {activeIndex + 1} em Branco
+                </h3>
+                <p className="mt-2 max-w-md text-sm leading-relaxed text-stone-300">
+                  Nenhum personagem salvo neste espaço. Crie um novo viajante sem armadura e escolha sua região de partida.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCreating(true);
+                    setError(null);
+                  }}
+                  className="ink-cta mt-7 cursor-pointer flex items-center gap-2 px-8 py-4 rounded-xl text-base font-extrabold uppercase tracking-wider text-white"
+                >
+                  <Plus className="w-5 h-5" />
+                  Criar Personagem
+                </button>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={goNext}
+            aria-label="Próximo slot"
+            className="ink-button cursor-pointer self-center p-3 rounded-xl text-white shrink-0"
+          >
+            <ChevronRight className="w-7 h-7" />
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={goNext}
-          aria-label="Próximo slot"
-          className="ink-button cursor-pointer p-3 rounded-lg text-white shrink-0"
-        >
-          <ChevronRight className="w-6 h-6" />
-        </button>
-      </div>
-
-      {/* Bottom 4-Slot Quick Strip */}
-      <div className="max-w-2xl w-full mx-auto grid grid-cols-4 gap-2.5">
-        {slots.map((s, idx) => (
-          <button
-            key={idx}
-            type="button"
-            onClick={() => {
-              setActiveIndex(idx);
-              setCreating(false);
-              setError(null);
-            }}
-            className={`cursor-pointer p-2.5 rounded-lg border-2 text-left transition-colors ${
-              idx === activeIndex
-                ? 'bg-stone-900 border-red-400 text-white'
-                : 'bg-stone-950/85 border-stone-800 text-stone-400 hover:border-stone-600'
-            }`}
-          >
-            <div className="text-[10px] font-bold uppercase tracking-wider text-stone-400">
-              Slot {idx + 1}
-            </div>
-            <div className="text-xs font-extrabold truncate mt-0.5">
-              {s ? s.name : 'Em branco'}
-            </div>
-          </button>
-        ))}
+        {/* Faixa dos 4 slots */}
+        <div className="mt-3 grid shrink-0 grid-cols-4 gap-2.5 sm:gap-3">
+          {slots.map((s, idx) => (
+            <button
+              key={idx}
+              type="button"
+              data-selected={idx === activeIndex}
+              aria-pressed={idx === activeIndex}
+              onClick={() => {
+                setActiveIndex(idx);
+                setCreating(false);
+                setError(null);
+              }}
+              className="sa-card cursor-pointer rounded-xl px-3.5 py-2.5 text-left text-stone-300"
+            >
+              <span className="block text-[11px] font-bold uppercase tracking-wider text-stone-400">
+                Slot {idx + 1}{s ? ` · Nível ${s.level}` : ''}
+              </span>
+              <span className="mt-0.5 block truncate text-sm font-extrabold text-white">
+                {s ? s.name : 'Em branco'}
+              </span>
+              <span className="block truncate text-[11px] text-stone-400">
+                {s ? (REGIONS[s.region]?.name ?? '') : 'Criar novo viajante'}
+              </span>
+            </button>
+          ))}
+        </div>
       </div>
     </div>
   );
