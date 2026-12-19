@@ -156,19 +156,24 @@ const CENTER: [number, number] = [0.5, 0.5];  // centro sobre a posição
 
 const DIRECTIONS: Direction8[] = ['S', 'SE', 'E', 'NE', 'N', 'NW', 'W', 'SW'];
 
-/** Player capa vermelha: 8 direções (linhas) x 8 frames de caminhada. */
+/**
+ * Player capa vermelha — padrão 3x3 de tilesets (docs/TILESET_3X3.md):
+ * 8 direções (linhas) x 3 frames (colunas: passo esquerdo / parado /
+ * passo direito), célula 96x80 (resolução normal).
+ */
 export const PLAYER_WALK_FRAMES: Record<Direction8, SpriteRef[]> =
   Object.fromEntries(
     DIRECTIONS.map((dir, row) => [
       dir,
-      Array.from({ length: 8 }, (_, col) => ({
-        sheet: 'player8dir', cols: 8, rows: 8, col, row,
+      Array.from({ length: 3 }, (_, col) => ({
+        sheet: 'player8dir', cols: 3, rows: 8, col, row,
       })),
     ]),
   ) as Record<Direction8, SpriteRef[]>;
 
+/** Parado = frame do meio (coluna 1) do padrão 3x3. */
 const playerDirections = Object.fromEntries(
-  DIRECTIONS.map((dir) => [dir, PLAYER_WALK_FRAMES[dir][0]]),
+  DIRECTIONS.map((dir) => [dir, PLAYER_WALK_FRAMES[dir][1]]),
 ) as Record<Direction8, SpriteRef>;
 
 export const ASSET_CATALOG: readonly AssetEntry[] = [
@@ -288,9 +293,9 @@ export const ASSET_CATALOG: readonly AssetEntry[] = [
     group: 'neutro',
     element: 'neutro',
     label: 'Personagem de capa vermelha',
-    sprite: PLAYER_WALK_FRAMES.S[0],
+    sprite: PLAYER_WALK_FRAMES.S[1],
     directions: playerDirections,
-    topDown: PLAYER_WALK_FRAMES.S[0],
+    topDown: PLAYER_WALK_FRAMES.S[1],
     topDownDirections: playerDirections,
     scale: 0.9,
     anchor: [0.5, 0.95],

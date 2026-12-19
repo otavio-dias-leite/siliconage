@@ -11,6 +11,7 @@ import {
   groundHeightForLocation,
   resolveCollisionsForLocation,
 } from './WorldRegions';
+import { clampToField, isEmptyNatureStage } from './WorldStage';
 
 export const WALK_SPEED = 6.2;
 export const RUN_SPEED = 10.6;
@@ -28,6 +29,8 @@ export function groundHeightAt(
   z: number,
   location: LocationId = 'overworld',
 ): number {
+  // Estágio vazio: campo plano, altura zero em todo lugar.
+  if (isEmptyNatureStage()) return 0;
   return groundHeightForLocation(x, z, location);
 }
 
@@ -56,7 +59,7 @@ export function createInitialPlayerState(
   facingAngle = 0,
   location: LocationId = 'overworld',
 ): PlayerState {
-  const y = groundHeightForLocation(spawnX, spawnZ, location);
+  const y = groundHeightAt(spawnX, spawnZ, location);
   return {
     x: spawnX,
     y,
@@ -221,12 +224,18 @@ export function stepPlayerPhysics(
   const candidateX = state.x + state.vx * dt;
   const candidateZ = state.z + state.vz * dt;
 
-  // 1. Solid overworld OR interior pocket room collision resolution
-  const resolved = resolveCollisionsForLocation(candidateX, candidateZ, location);
+  // 1. Solid overworld OR interior pocket room collision resolution.
+  // Estágio vazio: sem nada no campo — sem colisão, só a borda suave.
+  const resolved = isEmptyNatureStage()
+    ? clampToField(candidateX, candidateZ)
+    : resolveCollisionsForLocation(candidateX, candidateZ, location);
   const horizMoved = Math.hypot(resolved.x - prevX, resolved.z - prevZ);
 
   // 2. Imperceptible Infinite Ocean treadmill wrap (overworld only!)
-  if (location === 'overworld') {
+  if (isEmptyNatureStage()) {
+    state.x = resolved.x;
+    state.z = resolved.z;
+  } else if (location === 'overworld') {
     const wrapped = applyInfiniteSeaTreadmill(resolved.x, resolved.z);
     state.x = wrapped.x;
     state.z = wrapped.z;
@@ -239,7 +248,7 @@ export function stepPlayerPhysics(
 
   state.y += state.vy * dt;
 
-  const groundY = groundHeightForLocation(state.x, state.z, location);
+  const groundY = groundHeightAt(state.x, state.z, location);
   const wasGrounded = state.grounded;
   if (state.y <= groundY) {
     state.y = groundY;

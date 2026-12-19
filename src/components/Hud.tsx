@@ -27,6 +27,7 @@ import {
   loadSharedLayeredAtlas,
 } from '../game/LayeredChibiActor';
 import { BEACON_PALETTE } from '../game/WorldRegions';
+import { isEmptyNatureStage } from '../game/WorldStage';
 import type {
   ArmorId,
   CameraMode,
@@ -197,7 +198,8 @@ export function Hud({
                 <span className="text-[11px] font-bold text-rose-200 font-tabular">{hud.hp}/{hud.maxHp}</span>
               </div>
 
-              {/* Alpha 1.0 survival: fome + carne no bolso */}
+              {/* Alpha 1.0 survival: fome + carne (fora no campo vazio) */}
+              {!isEmptyNatureStage() && (
               <div className="mt-1.5 flex items-center gap-1.5">
                 <span className={`flex items-center gap-0.5 text-[10px] font-extrabold shrink-0 ${hungerPct <= 25 ? 'text-red-300' : 'text-amber-300'}`}>
                   <Drumstick className="w-3 h-3" /> Fome
@@ -222,6 +224,8 @@ export function Hud({
                 )}
               </div>
 
+              )}
+
               {/* XP Bar */}
               <div
                 className="sa-bar mt-2 h-2 w-full rounded-full"
@@ -239,15 +243,17 @@ export function Hud({
                   {hud.locationLabel}
                   {hud.zoneName && hud.zoneName !== hud.locationLabel ? ` · ${hud.zoneName}` : ''}
                 </span>
-                <span className="text-emerald-300 font-bold shrink-0">
-                  Slimes: {hud.slimesDefeated}
-                </span>
+                {!isEmptyNatureStage() && (
+                  <span className="text-emerald-300 font-bold shrink-0">
+                    Slimes: {hud.slimesDefeated}
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
           {/* Center Contextual Banners: Vehicle Interior / Infinite Ocean / Quest / Live World Feed */}
-          <div className="hidden md:flex flex-col items-center gap-1.5 max-w-md">
+          <div className={`${isEmptyNatureStage() ? 'hidden' : 'hidden md:flex'} flex-col items-center gap-1.5 max-w-md`}>
             {hud.inVehicle && (
               <div
                 data-testid="vehicle-banner"
@@ -300,6 +306,7 @@ export function Hud({
 
           {/* Top-Right Compact Action Bar + Clickable Live Online Players Roster */}
           <div className="pointer-events-auto relative flex items-center gap-1.5">
+            {!isEmptyNatureStage() && (
             <button
               type="button"
               onClick={() => setRosterOpen((v) => !v)}
@@ -315,6 +322,7 @@ export function Hud({
                 style={{ backgroundColor: beaconPal.hex, color: beaconPal.hex }}
               />
             </button>
+            )}
             <button
               type="button"
               onClick={() => setRosterOpen((v) => !v)}
@@ -329,6 +337,7 @@ export function Hud({
               </span>
             </button>
 
+            {!isEmptyNatureStage() && (
             <button
               type="button"
               onClick={onOpenWorldMap}
@@ -338,6 +347,7 @@ export function Hud({
               <MapIcon className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">Mapa (M)</span>
             </button>
+            )}
 
             <button
               type="button"

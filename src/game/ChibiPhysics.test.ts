@@ -24,6 +24,7 @@ import {
   resolveWorldCollisions,
 } from './WorldRegions';
 import type { MovementInput } from './types';
+import { setEmptyNatureStageForTest } from './WorldStage';
 
 const IDLE_INPUT: MovementInput = {
   moveX: 0,
@@ -113,7 +114,20 @@ test('solid collisions protect 2D building footprints, trees, and interior pocke
   assert.equal(barHit.collided, true);
 });
 
+test('estágio vazio: campo plano, altura zero e borda suave sem colisão', () => {
+  assert.equal(groundHeightAt(0, 0, 'overworld'), 0);
+  assert.equal(groundHeightAt(500, -500, 'overworld'), 0);
+  const player = createInitialPlayerState(89, 0, Math.PI / 2, 'overworld');
+  for (let i = 0; i < 60; i++) {
+    stepPlayerPhysics(player, { ...IDLE_INPUT, moveX: 1, sprint: true }, 0, 0.03, 'overworld');
+  }
+  assert.ok(Math.hypot(player.x, player.z) <= 90.001);
+  assert.equal(player.y, 0);
+});
+
 test('Infinite Ocean surrounds continent with no hard invisible walls and imperceptible treadmill wrap', () => {
+  setEmptyNatureStageForTest(false);
+  try {
   assert.equal(isInInfiniteSea(0, 15, 'overworld'), false);
   const onLand = applyInfiniteSeaTreadmill(0, 15);
   assert.equal(onLand.wrapDx, 0);
@@ -126,6 +140,9 @@ test('Infinite Ocean surrounds continent with no hard invisible walls and imperc
   const evt = stepPlayerPhysics(player, { ...IDLE_INPUT, moveX: 1, sprint: true }, 0, 0.03, 'overworld');
   assert.ok(evt.wrapDx < 0, `Expected silent negative X wrap shift, got ${evt.wrapDx}`);
   assert.ok(player.x < SEA_TREADMILL_RADIUS);
+  } finally {
+    setEmptyNatureStageForTest(null);
+  }
 });
 
 test('walking, sprinting, jumping, dashing, and 3-hit combos work smoothly in open meadow', () => {

@@ -53,7 +53,7 @@ import os
 import sys
 from collections import deque
 
-from PIL import Image, ImageChops, ImageDraw
+from PIL import Image, ImageChops, ImageDraw, ImageFilter
 
 # ---------------------------------------------------------------- fontes ---
 # arquivo -> (cor de fundo amostrada, flood_thr, feather_thr, expand_glow)
@@ -195,11 +195,22 @@ SHEETS = {
     ]),
 }
 
-# Player: grade 8 direções (linhas) x 8 frames (colunas) na folha de
-# referência. Centros medidos por componentes: colunas a cada 112px a partir
+# PADRÃO 3x3 DE TILESETS (Otávio, 2026-12-19 — docs/TILESET_3X3.md):
+#   1. resolução normal (Otávio simplificou em 2026-12-19 p/ entregar
+#      rápido: sem 3x; célula do player continua 96x80);
+#   2. animação de 3 frames por direção (passo esquerdo / parado / passo
+#      direito), mantendo as 8 direções;
+#   3. chão em autotile 3x3 (centro, bordas e cantos) — ver NatureGround.ts.
+#
+# Player: a folha de referência tem 8 direções (linhas) x 8 frames
+# (colunas). Centros medidos por componentes: colunas a cada 112px a partir
 # de x=280, linhas a cada 90px a partir de y=65. Recorte fixo 112x90 por
-# frame (sem trim individual, p/ animação estável), célula final 96x80.
-PLAYER = dict(cols=8, rows=8, cell=(96, 80), crop=(112, 90),
+# frame (sem trim individual, p/ animação estável). Da folha escolhemos os
+# 3 frames do padrão: coluna 1 = passo esquerdo, 0 = parado, 5 = passo
+# direito (meio ciclo depois do esquerdo). Sheet final: grade 3x8,
+# célula 96x80 (resolução normal), a partir do recorte original.
+PLAYER = dict(cols=3, rows=8, cell=(96, 80), crop=(112, 90),
+              frame_cols=[1, 0, 5],
               col_centers=[280 + 112 * i for i in range(8)],
               row_centers=[65 + 90 * i for i in range(8)],
               directions=["S", "SE", "E", "NE", "N", "NW", "W", "SW"])
@@ -538,7 +549,8 @@ def build_player(refs: dict[str, Image.Image]) -> Image.Image:
     scale = min(cw / crop_w, ch / crop_h)
     nw, nh = round(crop_w * scale), round(crop_h * scale)
     for row, cy in enumerate(PLAYER["row_centers"]):
-        for col, cx in enumerate(PLAYER["col_centers"]):
+        for col, src_col in enumerate(PLAYER["frame_cols"]):
+            cx = PLAYER["col_centers"][src_col]
             box = (cx - crop_w // 2, cy - crop_h // 2,
                    cx + crop_w // 2, cy + crop_h // 2)
             frame = remove_background(src.crop(box), bg, flood_thr, feather_thr, expand)
@@ -601,6 +613,10 @@ def main() -> int:
         "~/workspace/user/media_library/image"))
     ap.add_argument("--out", default=os.path.join(
         repo, "src/assets/images/grande"))
+    ap.add_argument("--only", default=None,
+                    help="gera só esta sheet (ex.: player8dir)")
+    ap.add_argument("--preview-dir", default=None,
+                    help="salva preview + transparente do player neste diretório")
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
 
@@ -625,6 +641,8 @@ def main() -> int:
 
     total = 0
     for name, spec in SHEETS.items():
+        if args.only and args.only != name:
+            continue
         print(f"[{name}] {len(spec['items'])} sprites")
         sprites = [extract(refs, src, box, opts)
                    for _id, src, box, opts in spec["items"]]
@@ -632,10 +650,23 @@ def main() -> int:
         total += emit_ts(args.out, name, sheet, spec["cols"], spec["rows"],
                          len(spec["items"]))
 
-    print(f"[player8dir] 8 direções x 8 frames")
-    sheet = build_player(refs)
-    total += emit_ts(args.out, "player8dir", sheet, PLAYER["cols"],
-                     PLAYER["rows"], PLAYER["cols"] * PLAYER["rows"])
+    if not args.only or args.only == "player8dir":
+        print(f"[player8dir] padrão 3x3: 8 direções x 3 frames, célula "
+              f"{PLAYER['cell'][0]}x{PLAYER['cell'][1]}")
+        sheet = build_player(refs)
+        total += emit_ts(args.out, "player8dir", sheet, PLAYER["cols"],
+                         PLAYER["rows"], PLAYER["cols"] * PLAYER["rows"],
+                         quality=90)
+        if args.preview_dir:
+            os.makedirs(args.preview_dir, exist_ok=True)
+            sheet.save(os.path.join(args.preview_dir,
+                                    "player-3x3-transparente.webp"),
+                       "WEBP", quality=92, alpha_quality=95, method=6)
+            preview = Image.new("RGBA", sheet.size, (24, 24, 32, 255))
+            preview.alpha_composite(sheet)
+            preview.convert("RGB").save(
+                os.path.join(args.preview_dir, "player-3x3-preview.png"))
+            print(f"  preview + transparente salvos em {args.preview_dir}")
 
     print(f"total dos .ts gerados: {total} bytes ({total / 1e6:.2f} MB)")
     if total > 2_200_000:

@@ -51,6 +51,13 @@ import {
   type GroupId,
 } from './Groups';
 import { tickSurvival, eatMeat } from './alpha/survival';
+import { isEmptyNatureStage } from './WorldStage';
+import {
+  createNatureGround,
+  NATURE_FOG_HEX,
+  NATURE_SKY_HEX,
+  type NatureGround,
+} from './NatureGround';
 import { SADDLE } from './alpha/entities';
 import type {
   ActivePrompt,
@@ -201,6 +208,7 @@ export class SiliconAgeEngine {
   private targetFogColor = new THREE.Color(REGIONS.meadow.fogHex);
 
   private textures: WorldTexturePack;
+  private natureGround: NatureGround | null = null;
   private world: ContinentWorld;
   private slimes: SlimeWorldSystem;
   private npcs: NpcWorldSystem;
@@ -417,22 +425,40 @@ export class SiliconAgeEngine {
     void loadSharedLayeredAtlas();
 
     this.textures = createWorldTexturePack(this.renderer.capabilities.getMaxAnisotropy());
+    // Estágio vazio (decisão do Otávio, aos poucos): só chão de natureza
+    // + player. Os sistemas abaixo são construídos (código intacto p/
+    // adicionar um por um depois), mas NÃO entram na cena neste estágio.
+    const emptyStage = isEmptyNatureStage();
+    if (emptyStage) {
+      this.sceneBgColor.setHex(NATURE_SKY_HEX);
+      this.sceneFogColor.setHex(NATURE_FOG_HEX);
+      this.targetBgColor.setHex(NATURE_SKY_HEX);
+      this.targetFogColor.setHex(NATURE_FOG_HEX);
+      const fog = this.scene.fog as THREE.Fog;
+      fog.color.setHex(NATURE_FOG_HEX);
+      fog.near = 55;
+      fog.far = 210;
+      this.natureGround = createNatureGround(
+        this.renderer.capabilities.getMaxAnisotropy(),
+      );
+      this.scene.add(this.natureGround.root);
+    }
     this.world = buildContinentWorld(this.textures);
-    this.scene.add(this.world.root);
+    if (!emptyStage) this.scene.add(this.world.root);
 
     this.slimes = createSlimeWorldSystem(this.textures.contactShadow);
-    this.scene.add(this.slimes.root);
+    if (!emptyStage) this.scene.add(this.slimes.root);
 
     this.npcs = createNpcWorldSystem(this.textures.contactShadow);
-    this.scene.add(this.npcs.root);
+    if (!emptyStage) this.scene.add(this.npcs.root);
     this.worldContent = new WorldContentSystem();
-    this.scene.add(this.worldContent.root);
+    if (!emptyStage) this.scene.add(this.worldContent.root);
 
     this.alphaWorld = createAlphaWorldSystem(this.textures.contactShadow);
-    this.scene.add(this.alphaWorld.root);
+    if (!emptyStage) this.scene.add(this.alphaWorld.root);
 
     this.decorations = createDecorationWorldSystem(this.textures.contactShadow);
-    this.scene.add(this.decorations.root);
+    if (!emptyStage) this.scene.add(this.decorations.root);
 
     this.localActor = createLayeredChibiActor(this.textures.contactShadow);
     this.scene.add(this.localActor.group);
@@ -481,10 +507,11 @@ export class SiliconAgeEngine {
     this.resizeObserver = new ResizeObserver(() => this.handleResize());
     this.resizeObserver.observe(container);
 
-    // Title showcase frames the sunlit Pradaria Village plaza (Tavern, Forge, Train & Silicon Beacon!)
+    // Título: o player no campo de natureza (estágio vazio), enquadrado
+    // à direita p/ o menu à esquerda respirar.
     this.location = 'overworld';
-    this.player = createInitialPlayerState(0, 11.8, 0, 'overworld');
-    this.camLookTarget.set(0, this.player.y + 1.4, 8.0);
+    this.player = createInitialPlayerState(0, 0, 0, 'overworld');
+    this.camLookTarget.set(0, this.player.y + 1.4, 0);
     this.localActor.update(
       this.player,
       'S',
@@ -843,8 +870,10 @@ export class SiliconAgeEngine {
         ? localStorage.getItem(`siliconage.alpha1.profile.${slot.characterId}`)
         : null;
       const profile = raw ? JSON.parse(raw) as { ageStage?: string; specializationId?: string } : null;
-      const scale = profile?.ageStage === 'infantil' ? 0.62 : 1;
-      this.localActor.group.scale.setScalar(scale);
+      // Player em escala cheia: o encolhimento "infantil" deixava o
+      // personagem minúsculo e ilegível no mundo.
+      void profile?.ageStage;
+      this.localActor.group.scale.setScalar(1);
       if (profile?.specializationId === 'cavaleiro') this.ownedSaddle = true;
     } catch { /* sem perfil Alpha: adulto */ }
     this.mounted = false;
@@ -858,7 +887,14 @@ export class SiliconAgeEngine {
     this.currentRegion = region.id;
     this.activeNpcId = null;
 
-    if (spawnInVehicle) {
+    if (isEmptyNatureStage()) {
+      // Jogar = campo plano de natureza, sem nada. Spawn no centro,
+      // de frente p/ a câmera.
+      this.location = 'overworld';
+      this.currentRegion = 'meadow';
+      this.player = createInitialPlayerState(0, 0, 0, 'overworld');
+      this.camLookTarget.set(0, this.player.y + 1.35, 0);
+    } else if (spawnInVehicle) {
       const interiorId = getInteriorForRegion(region.id);
       const room = INTERIORS[interiorId];
       this.location = interiorId;
@@ -880,6 +916,20 @@ export class SiliconAgeEngine {
   }
 
   public teleportToRegion(regionId: RegionId) {
+    if (isEmptyNatureStage()) {
+      // Sem regiões/veículos neste estágio: embarcar cai no campo.
+      this.currentRegion = 'meadow';
+      this.location = 'overworld';
+      this.activeNpcId = null;
+      this.player = createInitialPlayerState(0, 0, 0, 'overworld');
+      this.camLookTarget.set(0, this.player.y + 1.35, 0);
+      this.cameraYaw = 0;
+      this.targetCameraYaw = 0;
+      this.setPhase('playing');
+      this.onProgressChange?.(this.getCurrentCharacterSnapshot());
+      this.emitHud();
+      return;
+    }
     const region = REGIONS[regionId] || REGIONS.meadow;
     const interiorId = getInteriorForRegion(region.id);
     const room = INTERIORS[interiorId];
@@ -909,6 +959,7 @@ export class SiliconAgeEngine {
 
   public interactNearby() {
     if (this.phase !== 'playing' || this.pendingTeleport || this.activeNpcId) return;
+    if (isEmptyNatureStage()) return; // nada p/ interagir no campo ainda
 
     // Priority 1: Enter / Exit 2D Doorway Portal (Building, Tavern, Shop, House, Train, Zeppelin, Ship)
     if (this.nearbyPortal) {
@@ -1481,7 +1532,12 @@ export class SiliconAgeEngine {
     this.playerLiving.alive = false;
     this.playerLiving.respawnAtMs = nowMs + 4_000;
     this.spawnBurst(this.player.x, this.player.y + 1.0, this.player.z, 26, 0xef4444, 5.0, 0.8);
-    this.showToast('Você morreu! Renascendo na Vila da Pradaria...', 4);
+    this.showToast(
+      isEmptyNatureStage()
+        ? 'Você morreu! Renascendo no campo...'
+        : 'Você morreu! Renascendo na Vila da Pradaria...',
+      4,
+    );
     this.emitHud();
   }
 
@@ -1489,7 +1545,9 @@ export class SiliconAgeEngine {
     const spawn = REGIONS.meadow;
     this.location = 'overworld';
     this.currentRegion = 'meadow';
-    this.player = createInitialPlayerState(spawn.spawnX, spawn.spawnZ, spawn.spawnFacing, 'overworld');
+    this.player = isEmptyNatureStage()
+      ? createInitialPlayerState(0, 0, 0, 'overworld')
+      : createInitialPlayerState(spawn.spawnX, spawn.spawnZ, spawn.spawnFacing, 'overworld');
     this.camLookTarget.set(this.player.x, this.player.y + 1.35, this.player.z);
     this.hp = this.maxHp;
     this.hunger = Math.max(this.hunger, 60);
@@ -1622,7 +1680,9 @@ export class SiliconAgeEngine {
       this.player.animState === 'run' ||
       this.player.animState === 'dash';
 
-    const locLabel = getLocationLabel(this.location, this.currentRegion, inSea);
+    const locLabel = isEmptyNatureStage()
+      ? 'Campo'
+      : getLocationLabel(this.location, this.currentRegion, inSea);
 
     const onlineRoster: HudState['onlineRoster'] = [
       {
@@ -1691,8 +1751,9 @@ export class SiliconAgeEngine {
       respawnInSec: this.isDead
         ? respawnInSec(this.playerLiving, Date.now())
         : 0,
-      zoneName:
-        this.location === 'overworld'
+      zoneName: isEmptyNatureStage()
+        ? 'Campo'
+        : this.location === 'overworld'
           ? zoneAt(this.player.x, this.player.z).name
           : locLabel,
       groundId:
@@ -1760,6 +1821,11 @@ export class SiliconAgeEngine {
   }
 
   private updateProximityPrompts() {
+    if (isEmptyNatureStage()) {
+      this.nearbyPortal = null;
+      this.nearbyPrompt = null;
+      return;
+    }
     this.nearbyPortal = findNearbyPortal(this.player.x, this.player.z, this.location);
     if (this.nearbyPortal) {
       this.nearbyPrompt = {
@@ -1832,9 +1898,11 @@ export class SiliconAgeEngine {
         this.emitHud();
       }
 
-      this.world.update(this.elapsed, dt, this.camera, this.location, this.cameraMode === 'topdown', this.sceneBgColor);
-      this.slimes.root.visible = this.location === 'overworld';
-      this.worldContent.update(this.elapsed, this.camera, this.location, this.currentRegion);
+      if (!isEmptyNatureStage()) {
+        this.world.update(this.elapsed, dt, this.camera, this.location, this.cameraMode === 'topdown', this.sceneBgColor);
+        this.slimes.root.visible = this.location === 'overworld';
+        this.worldContent.update(this.elapsed, this.camera, this.location, this.currentRegion);
+      }
 
       if (this.phase !== 'playing') {
         this.player.animTime += dt;
@@ -1843,16 +1911,17 @@ export class SiliconAgeEngine {
         const groundY = groundHeightAt(this.player.x, this.player.z, 'overworld');
         this.player.y = groundY;
 
-        const swayYaw = Math.sin(this.elapsed * 0.25) * 0.22;
+        const swayYaw = Math.sin(this.elapsed * 0.18) * 0.14;
         this.cameraYaw = swayYaw;
-        const dist = 11.2;
-        const pitch = 0.18;
+        const dist = 9.6;
+        const pitch = 0.24;
         this.camera.position.set(
-          this.player.x + Math.sin(swayYaw) * dist - 1.2,
-          groundY + 1.4 + Math.sin(pitch) * dist,
+          this.player.x + Math.sin(swayYaw) * dist,
+          groundY + 1.5 + Math.sin(pitch) * dist,
           this.player.z + Math.cos(swayYaw) * dist,
         );
-        this.camera.lookAt(this.player.x - 0.8, groundY + 2.0, this.player.z - 5.2);
+        // Olha um pouco à esquerda do player: ele fica à direita do menu.
+        this.camera.lookAt(this.player.x - 1.7, groundY + 1.55, this.player.z - 0.6);
 
         this.lastDirection = resolveSpriteDirection(this.player.facingAngle, this.cameraYaw);
         this.localActor.update(
@@ -1863,8 +1932,10 @@ export class SiliconAgeEngine {
           this.appearance,
           true,
         );
-        this.slimes.update(dt, this.elapsed, this.camera, this.player, false);
-        this.npcs.update(dt, this.elapsed, this.camera, 'overworld', this.player, false);
+        if (!isEmptyNatureStage()) {
+          this.slimes.update(dt, this.elapsed, this.camera, this.player, false);
+          this.npcs.update(dt, this.elapsed, this.camera, 'overworld', this.player, false);
+        }
       } else {
         const input = this.readMovementInput();
         if (this.cameraMode === 'first') {
@@ -1874,9 +1945,12 @@ export class SiliconAgeEngine {
         const events = stepPlayerPhysics(this.player, input, this.cameraYaw, dt, this.location);
 
         // Alpha 1.0 survival: fome drena; zerada, drena a vida.
-        const survival = tickSurvival(
-          { hunger: this.hunger, hp: this.hp, maxHp: this.maxHp }, dt,
-        );
+        // No campo vazio ainda não há comida: fome não drena.
+        const survival = isEmptyNatureStage()
+          ? { hunger: this.hunger, hp: this.hp }
+          : tickSurvival(
+              { hunger: this.hunger, hp: this.hp, maxHp: this.maxHp }, dt,
+            );
         this.hunger = survival.hunger;
         if (this.hunger <= 25 && !this.hungerWarned && !this.isDead) {
           this.hungerWarned = true;
@@ -1919,9 +1993,15 @@ export class SiliconAgeEngine {
         }
 
         const groundY = groundHeightAt(this.player.x, this.player.z, this.location);
-        const inSea = isInInfiniteSea(this.player.x, this.player.z, this.location);
+        const inSea =
+          !isEmptyNatureStage() &&
+          isInInfiniteSea(this.player.x, this.player.z, this.location);
 
-        if (this.location === 'overworld') {
+        if (isEmptyNatureStage()) {
+          this.currentRegion = 'meadow';
+          this.targetBgColor.setHex(NATURE_SKY_HEX);
+          this.targetFogColor.setHex(NATURE_FOG_HEX);
+        } else if (this.location === 'overworld') {
           const nextReg = detectRegionAt(this.player.x, this.player.z);
           if (nextReg !== this.currentRegion) {
             this.currentRegion = nextReg;
@@ -1947,8 +2027,9 @@ export class SiliconAgeEngine {
         const fog = this.scene.fog as THREE.Fog;
         fog.color.copy(this.sceneFogColor);
         // Clima de luz por bioma/interior, interpolado junto do céu/fog.
-        const lighting =
-          this.location !== 'overworld'
+        const lighting = isEmptyNatureStage()
+          ? { ...REGION_LIGHTING.meadow, fogNear: 55, fogFar: 210 }
+          : this.location !== 'overworld'
             ? REGION_LIGHTING.interior
             : inSea
               ? REGION_LIGHTING.sea
@@ -2015,7 +2096,19 @@ export class SiliconAgeEngine {
               1,
               this.camShakeTrauma + (this.player.attackCombo === 3 ? 0.34 : 0.16),
             );
-            if (this.location === 'overworld') {
+            if (isEmptyNatureStage()) {
+              const sx = this.player.x + Math.sin(this.player.facingAngle) * 1.35;
+              const sz = this.player.z + Math.cos(this.player.facingAngle) * 1.35;
+              this.spawnBurst(
+                sx,
+                this.player.y + 0.85,
+                sz,
+                5,
+                new THREE.Color(itemSpec.accentHex).getHex(),
+                3.4,
+                0.28,
+              );
+            } else if (this.location === 'overworld') {
               const combat = this.slimes.applyPlayerAttack(
                 this.player.x,
                 this.player.z,
@@ -2099,7 +2192,10 @@ export class SiliconAgeEngine {
             }
             // Vivos matáveis: NPC/personagem (qualquer location) e
             // criaturas/árvores vivas (overworld) também apanham.
-            const npcCombat = this.npcs.applyPlayerAttack(
+            // (Fora do estágio vazio; no campo não há vivos ainda.)
+            const npcCombat = isEmptyNatureStage()
+              ? { hits: 0, defeated: 0, hitPositions: [], drops: { gold: 0, meat: 0, xp: 0 }, defeatedNames: [], defeatedEntities: [] }
+              : this.npcs.applyPlayerAttack(
               this.player.x, this.player.z, this.player.facingAngle,
               itemSpec.damage, itemSpec.reach, this.location,
             );
@@ -2124,7 +2220,7 @@ export class SiliconAgeEngine {
                 })),
               );
             }
-            if (this.location === 'overworld') {
+            if (!isEmptyNatureStage() && this.location === 'overworld') {
               const alphaCombat = this.alphaWorld.applyPlayerAttack(
                 this.player.x, this.player.z, this.player.facingAngle,
                 itemSpec.damage, itemSpec.reach, this.mounted,
@@ -2164,7 +2260,9 @@ export class SiliconAgeEngine {
             }
             // Decoração (duração, não vida): ataque acerta no mundo
             // aberto e nos interiores — bancada, banco, árvore, pedra...
-            const decorCombat = this.decorations.applyPlayerAttack(
+            const decorCombat = isEmptyNatureStage()
+              ? { hits: 0, hitPositions: [], broken: [], drops: { madeira: 0, pedra: 0, cristal: 0, gold: 0, xp: 0 } }
+              : this.decorations.applyPlayerAttack(
               this.player.x, this.player.z, this.player.facingAngle,
               itemSpec.damage, itemSpec.reach, this.location,
             );
@@ -2278,18 +2376,20 @@ export class SiliconAgeEngine {
         );
 
         let contactDamage = 0;
-        if (this.location === 'overworld') {
-          contactDamage += this.slimes.update(
-            dt, this.elapsed, this.camera, this.player, topDown,
+        if (!isEmptyNatureStage()) {
+          if (this.location === 'overworld') {
+            contactDamage += this.slimes.update(
+              dt, this.elapsed, this.camera, this.player, topDown,
+            ).damageToPlayer;
+          }
+          contactDamage += this.alphaWorld.update(
+            dt, this.elapsed, this.camera, this.location, this.player, this.mounted, topDown,
           ).damageToPlayer;
+          contactDamage += this.npcs.update(
+            dt, this.elapsed, this.camera, this.location, this.player, topDown,
+          ).damageToPlayer;
+          this.decorations.update(dt, this.camera, this.location, topDown);
         }
-        contactDamage += this.alphaWorld.update(
-          dt, this.elapsed, this.camera, this.location, this.player, this.mounted, topDown,
-        ).damageToPlayer;
-        contactDamage += this.npcs.update(
-          dt, this.elapsed, this.camera, this.location, this.player, topDown,
-        ).damageToPlayer;
-        this.decorations.update(dt, this.camera, this.location, topDown);
         if (contactDamage > 0) this.damagePlayer(contactDamage);
         this.updateRemoteActors(dt);
         this.updateProximityPrompts();
@@ -2350,6 +2450,7 @@ export class SiliconAgeEngine {
     this.particleGeo.dispose();
     this.particleMat.dispose();
     this.localActor.dispose();
+    this.natureGround?.dispose();
     this.npcs.dispose();
     this.worldContent.dispose();
     this.alphaWorld.dispose();

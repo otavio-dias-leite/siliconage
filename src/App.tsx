@@ -40,6 +40,7 @@ import { PRESENCE_CLAIM_TIMEOUT_MS, resolveCharacterId, shouldPublishPresenceHea
 import { characterSlotsLoadErrorMessage } from './game/CharacterSlots';
 import { subscribeFirebasePersonas, type FirebasePersonaPreset } from './game/FirebasePersonas';
 import { REGIONS } from './game/WorldRegions';
+import { isEmptyNatureStage } from './game/WorldStage';
 import type {
   ArmorId,
   CameraMode,
@@ -161,6 +162,14 @@ export default function App() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [enteringWorld, setEnteringWorld] = useState(false);
   const [entryError, setEntryError] = useState<string | null>(null);
+
+  // Aviso de entrada some sozinho (e tem botão de fechar): nunca fica
+  // pendurado sobre a seleção por minutos.
+  useEffect(() => {
+    if (!entryError) return;
+    const t = window.setTimeout(() => setEntryError(null), 7000);
+    return () => window.clearTimeout(t);
+  }, [entryError]);
 
   const userRef = useRef<User | null>(null);
   const guestRef = useRef(false);
@@ -295,7 +304,7 @@ export default function App() {
       },
       {
         onProgressChange: (snap) => persistProgress(snap),
-        onOpenWorldMap: () => setPhase('worldmap'),
+        onOpenWorldMap: () => { if (!isEmptyNatureStage()) setPhase('worldmap'); },
         onSlimesChanged: (slimes) => handleSlimesChanged(slimes),
         onWorldImpact: (impact) => handleWorldImpact(impact),
       },
@@ -573,7 +582,12 @@ export default function App() {
       saveLocalSlots(nextSlots);
     }
 
-    setPhase('worldmap');
+    if (isEmptyNatureStage()) {
+      // Jogar = campo plano de natureza. Sem mapa/veículo neste estágio.
+      await handleContinueCharacter(newSlot);
+    } else {
+      setPhase('worldmap');
+    }
   };
 
   const handleContinueCharacter = async (rawSlot: CharacterSlotData) => {
@@ -596,6 +610,10 @@ export default function App() {
   };
 
   const handleOpenMapForSlot = (slot: CharacterSlotData) => {
+    if (isEmptyNatureStage()) {
+      void handleContinueCharacter(slot);
+      return;
+    }
     setActiveSlot({ ...slot, characterId: resolveCharacterId(slot.characterId) });
     setPhase('worldmap');
   };
@@ -697,9 +715,17 @@ export default function App() {
       {entryError && (
         <div
           role="alert"
-          className="fixed left-1/2 top-16 z-50 w-[min(92vw,34rem)] -translate-x-1/2 rounded bg-red-950/95 px-4 py-3 text-center text-xs font-bold text-red-100 shadow"
+          className="fixed bottom-24 left-1/2 z-50 flex w-[min(92vw,34rem)] -translate-x-1/2 items-start gap-3 rounded-2xl border border-red-500/60 bg-red-950/95 px-4 py-3 text-left text-[13px] font-semibold leading-snug text-red-100 shadow-2xl"
         >
-          {entryError}
+          <span className="flex-1">{entryError}</span>
+          <button
+            type="button"
+            aria-label="Fechar aviso"
+            onClick={() => setEntryError(null)}
+            className="shrink-0 cursor-pointer rounded-lg bg-red-900/80 px-2 py-0.5 text-sm font-extrabold text-red-100 hover:bg-red-800"
+          >
+            ×
+          </button>
         </div>
       )}
       {saveError && (
@@ -787,8 +813,11 @@ export default function App() {
             onTouchAttack={() => engineRef.current?.triggerTouchAttack()}
             onEatMeat={() => engineRef.current?.eatMeatFromPocket()}
           />
-          <FederationBadge region={hud.region} characterId={activeSlot?.characterId ?? null}
-            characterName={hud.characterName} x={hud.playerX} z={hud.playerZ} />
+          {/* Federação continua rodando; o chip sai da tela no campo vazio. */}
+          <div className={isEmptyNatureStage() ? 'hidden' : undefined}>
+            <FederationBadge region={hud.region} characterId={activeSlot?.characterId ?? null}
+              characterName={hud.characterName} x={hud.playerX} z={hud.playerZ} />
+          </div>
           <WorldChat
             uid={user && !guestMode ? user.uid : null}
             characterId={activeSlot?.characterId ?? null}

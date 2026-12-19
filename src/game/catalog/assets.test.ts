@@ -85,7 +85,7 @@ test('armas são hand-item com grip, nunca equipment (correção do Otávio)', (
   assert.equal(getAsset('weapon.espada')?.kind, 'hand-item');
 });
 
-test('player com 8 direções e 8 frames de caminhada por direção', () => {
+test('player padrão 3x3: 8 direções e 3 frames por direção', () => {
   const player = getAsset('player.capa-vermelha');
   assert.ok(player);
   assert.equal(player.kind, 'player');
@@ -93,9 +93,10 @@ test('player com 8 direções e 8 frames de caminhada por direção', () => {
     assert.ok(player.directions?.[dir], `player sem direção ${dir}`);
     assert.ok(player.topDownDirections?.[dir], `player sem topDown ${dir}`);
     const frames = PLAYER_WALK_FRAMES[dir];
-    assert.equal(frames.length, 8, `${dir}: frames`);
+    assert.equal(frames.length, 3, `${dir}: frames`);
+    assert.ok(frames.every((f) => f.cols === 3 && f.rows === 8), `${dir}: grade 3x8`);
     assert.ok(frames.every(inGrid), `${dir}: frame fora da grade`);
-    assert.deepEqual(player.directions?.[dir], frames[0]);
+    assert.deepEqual(player.directions?.[dir], frames[1]); // parado = meio
   }
   // cada direção é uma linha distinta da sheet
   const rows = DIRECTIONS.map((dir) => PLAYER_WALK_FRAMES[dir][0].row);

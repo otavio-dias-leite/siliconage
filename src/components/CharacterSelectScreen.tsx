@@ -302,7 +302,6 @@ export function CharacterSelectScreen({
                     }}
                     size={380}
                   />
-                  <AlphaSprite assetKey="equipables.espada_fogo" size={72} className="absolute bottom-3 right-3 sa-bob" />
                 </div>
 
                 <div className="w-full text-center md:text-left">
@@ -364,9 +363,8 @@ export function CharacterSelectScreen({
                       appearance={{ hairTone, eyeTone, armorId, weaponId }}
                       size={300}
                     />
-                    <AlphaSprite assetKey="creatures.lobo" size={64} className="absolute bottom-2 left-2 sa-bob" />
                     <p className="pb-1 text-center text-[11px] font-bold uppercase tracking-wider text-stone-400">
-                      Base sem armadura · Slot {activeIndex + 1}
+                      Seu personagem · Slot {activeIndex + 1}
                     </p>
                   </div>
 
@@ -398,7 +396,7 @@ export function CharacterSelectScreen({
                       onClick={handleConfirmCreate}
                       className="ink-cta cursor-pointer w-full px-5 py-4 rounded-xl text-base font-extrabold uppercase tracking-wider text-white disabled:opacity-60"
                     >
-                      {saving ? 'Salvando...' : 'Confirmar e Escolher Região'}
+                      {saving ? 'Salvando...' : 'Confirmar e Entrar no Campo'}
                     </button>
                     <button
                       type="button"
@@ -411,7 +409,7 @@ export function CharacterSelectScreen({
                 </div>
 
                 {/* Colunas de escolha com rolagem interna elegante */}
-                <div className="min-h-0 md:overflow-y-auto md:sa-scroll md:pr-2">
+                <div className="relative min-h-0 md:overflow-y-auto md:sa-scroll md:pr-2">
                   <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,1fr)_330px]">
                     <SchoolPicker value={alpha} onChange={setAlpha} />
 
@@ -462,6 +460,9 @@ export function CharacterSelectScreen({
                         </section>
                       )}
                     </div>
+                  </div>
+                  <div aria-hidden className="pointer-events-none sticky bottom-0 z-10 hidden h-12 bg-gradient-to-t from-[#17131f] via-[#17131f]/70 to-transparent md:flex md:items-end md:justify-center">
+                    <span className="pb-1 text-[10px] font-bold uppercase tracking-[0.2em] text-stone-500">role para ver mais</span>
                   </div>
                 </div>
               </div>

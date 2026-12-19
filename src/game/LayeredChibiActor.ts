@@ -1,7 +1,6 @@
 import * as THREE from 'three';
 import {
   anchorOf,
-  equipmentAsset,
   gripAngleOf,
   gripOf,
   heldItemAsset,
@@ -268,27 +267,13 @@ export function compositeLayeredChibi(
       drawPlaceholderBody(ctx, bodySize);
     }
 
-    // Equipamento vestível (armadura de placas do manifesto), preso ao
-    // torso — camada distinta do item de mão.
-    if (hasArmor) {
-      const armorEntry = equipmentAsset('equipment.armadura-placas');
-      const armorCanvas = armorEntry
-        ? spriteCanvasFor(armorEntry, direction, topDown)
-        : null;
-      if (armorCanvas) {
-        const armorSize = topDown ? 210 : 235;
-        ctx.save();
-        ctx.translate(0, (topDown ? -215 : -168) + plateBounce);
-        ctx.drawImage(
-          armorCanvas,
-          -armorSize * 0.5,
-          -armorSize * 0.5,
-          armorSize,
-          armorSize,
-        );
-        ctx.restore();
-      }
-    }
+    // Armadura equipada: o sprite base já veste armadura escura + capa
+    // vermelha. A camada separada de placas (torso com abertura no
+    // pescoço) cobria o corpo e deixava a cabeça descolada — removida
+    // do render neste estágio; o dado armorId continua salvo e o visual
+    // de equipamento volta depois, um item por vez, bem encaixado.
+    void hasArmor;
+    void plateBounce;
 
     // Item de mão na frente, sincronizado com a mão.
     drawHandItemLayer(

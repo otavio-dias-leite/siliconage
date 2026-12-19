@@ -1,5 +1,4 @@
 import { LogOut, Play, Settings, Shield } from 'lucide-react';
-import { AlphaSprite } from './SpriteArt';
 
 interface TitleScreenProps {
   onPlay: () => void;
@@ -47,18 +46,9 @@ export function TitleScreen({
           SILICON <span className="text-red-500">AGE</span>
         </h1>
         <p className="sa-fade-up mt-4 inline-block rounded-xl bg-stone-950/70 px-3.5 py-2 border-2 border-stone-800 text-sm sm:text-base font-semibold text-stone-100" style={{ animationDelay: '90ms' }}>
-          Mundo aberto online em 2.5D · Pradaria, Magma, Vento e Mar Infinito
+          RPG online em 2.5D · Um campo, um viajante — o mundo nasce aos poucos
         </p>
 
-        {/* Decoração chibi dark fantasy (arte nova do manifesto) */}
-        <div className="sa-fade-up mt-5 flex items-end gap-1" style={{ animationDelay: '180ms' }} aria-hidden="true">
-          <AlphaSprite assetKey="schools.guerreiro" size={86} className="sa-bob" />
-          <AlphaSprite assetKey="creatures.slime" size={62} className="sa-bob" />
-          <AlphaSprite assetKey="schools.mago" size={86} className="sa-bob" />
-          <AlphaSprite assetKey="creatures.dragao_bebe" size={66} className="sa-bob" />
-          <AlphaSprite assetKey="schools.ladino" size={86} className="sa-bob" />
-          <AlphaSprite assetKey="equipables.espada_fogo" size={58} className="sa-bob hidden sm:inline-block" />
-        </div>
 
         <nav
           aria-label="Menu Principal"
@@ -110,7 +100,7 @@ export function TitleScreen({
       {/* Clean footer hint */}
       <div className="relative flex flex-wrap items-center justify-between gap-2 text-xs text-white font-semibold">
         <span className="ink-panel rounded-xl px-3.5 py-2">
-          WASD mover · Scroll zoom (1ª / 3ª / Tática / Top-Down) · Clique trava o mouse · E interage
+          WASD mover · Shift correr · Espaço pular · Scroll zoom
         </span>
         <span className="ink-panel hidden rounded-xl px-3.5 py-2 text-red-200 sm:inline">Banco na Vercel · Multiplayer federado</span>
       </div>

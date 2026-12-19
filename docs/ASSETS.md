@@ -27,7 +27,7 @@ Sheets (`sprite.sheet` no catálogo = nome do módulo em
 | `props` | 5×4 | 160×160 | árvores, cogumelos, cristais, baús, barril, lanterna, tocha, caixa, ponte, tronco, fogueira, pedra rúnica (tudo kind `decoration`) |
 | `decorations` | 4×3 | 192×192 | bancada de bar, banco, mesa, bigorna, forja, prateleira, cama, cerca, pedra, caneca, frasco, escada (mobiliário desenhado 2D + cerca/escada recortadas; ver `docs/DECORACAO-GRUPOS.md`) |
 | `ground` | 4×3 | 192×160 | grama, terra, pedra, praça, areia, magma, água, ponte, planalto, floresta, madeira, metal |
-| `player8dir` | 8×8 | 96×80 | capa vermelha: linhas = direções S, SE, E, NE, N, NW, W, SW; colunas = 8 frames de caminhada |
+| `player8dir` | 3×8 | 96×80 | capa vermelha (padrão 3x3, docs/TILESET_3X3.md): linhas = direções S, SE, E, NE, N, NW, W, SW; colunas = passo esquerdo / parado / passo direito |
 
 Total: 81 entradas no catálogo (ground 12, establishment 8, decoration 30,
 npc 6, creature 5, vehicle 4, hand-item 9, equipment 6, player 1).
@@ -113,7 +113,7 @@ Ground, establishment, prop e tree já são vista superior/isométrica:
 top-down dedicada** nas referências: `topDown` (e `topDownDirections` do
 player) apontam o mesmo sprite, e o render gira/espelha no modo top-down
 até existir arte própria. O player tem 8 direções reais
-(`directions` + `PLAYER_WALK_FRAMES` com 8 frames por direção); os demais
+(`directions` + `PLAYER_WALK_FRAMES` com 3 frames por direção, padrão 3x3); os demais
 seres têm uma vista só — o render pode espelhar (`flipX`) como fallback.
 
 ## Ressalvas conhecidas
