@@ -93,7 +93,7 @@ export function TitleScreen({
       {/* Clean footer hint */}
       <div className="flex items-center justify-between text-xs text-white font-semibold drop-shadow-[0_1px_2px_rgba(16,14,20,0.9)]">
         <span>WASD Mover · Scroll Zoom (1ª / 3ª / Tática) · Clique Trava Mouse</span>
-        <span className="hidden sm:inline">Firebase Multiplayer</span>
+        <span className="hidden sm:inline">Vercel Database · Federado</span>
       </div>
     </div>
   );

@@ -13,47 +13,15 @@ import {
   updateProfile,
   type User,
 } from 'firebase/auth';
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocFromServer,
-  getDocsFromServer,
-  getFirestore,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  runTransaction,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-  where,
-  type Timestamp,
-  type Unsubscribe,
-} from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
-  canDeletePresenceLease,
-  claimPresenceLease,
   isDisplayablePresence,
-  isPermissionDeniedError,
-  isPresenceHeldByOtherSession,
   isValidCharacterId,
   resolveCharacterId,
   shouldApplySave,
 } from './MultiplayerLease';
+import { assembleCharacterSlots, type CharacterSlotDocLike } from './CharacterSlots';
 import {
-  assembleCharacterSlots,
-  characterSlotIndex,
-  countCharacterSlots,
-  needsCharacterIdBackfill,
-  type CharacterSlotDocLike,
-} from './CharacterSlots';
-import {
-  CHAT_HISTORY_LIMIT,
   CHAT_MAX_NAME_LENGTH,
   validateChatMessage,
   type WorldChatMessage,
@@ -73,77 +41,91 @@ import type {
   WorldSlimeSyncState,
 } from './types';
 
-// Initialize Firebase SDK with explicit named Firestore Database ID!
+/**
+ * Silicon Age data layer — Vercel is the database now.
+ *
+ * Firebase remains identity only (Google/email/anonymous login). Characters,
+ * presence leases, chat, slimes, global state, events, personas and the admin
+ * world config all go through `/api/db` on Vercel, which verifies the
+ * Firebase ID token server-side. The Firestore database (shared AI quota,
+ * exhausted) is no longer read or written by the game.
+ *
+ * Character saves are also mirrored in localStorage and re-uploaded when the
+ * server copy is missing/older, so a serverless cold start can never lock a
+ * player out of their own save.
+ */
 const app = initializeApp(firebaseConfig);
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
-export enum OperationType {
-  CREATE = 'create',
-  UPDATE = 'update',
-  DELETE = 'delete',
-  LIST = 'list',
-  GET = 'get',
-  WRITE = 'write',
+const PRODUCTION_DB_URL = 'https://siliconage-flax.vercel.app/api/db';
+const DB_URL = (import.meta.env.VITE_VERCEL_DB_URL as string | undefined)
+  || (typeof window !== 'undefined' && /\.vercel\.app$/.test(window.location.hostname)
+    ? '/api/db'
+    : PRODUCTION_DB_URL);
+
+export type Unsubscribe = () => void;
+
+export interface VercelSnapshot {
+  serverNowMs: number;
+  backend: string;
+  presence: Array<Record<string, unknown>>;
+  slimes: WorldSlimeSyncState[];
+  chat: WorldChatMessage[];
+  events: WorldActionEvent[];
+  globalState: WorldGlobalState;
+  worldConfig: Record<string, unknown>;
+  personas: Array<Record<string, unknown>>;
 }
 
-export interface FirestoreErrorInfo {
-  error: string;
-  operationType: OperationType;
-  path: string | null;
-  authInfo: {
-    userId?: string | null;
-    email?: string | null;
-    emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
-  };
-}
-
-export function handleFirestoreError(
-  error: unknown,
-  operationType: OperationType,
-  path: string | null,
-): never {
-  const errInfo: FirestoreErrorInfo = {
-    error: error instanceof Error ? error.message : String(error),
-    authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo:
-        auth.currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) || [],
-    },
-    operationType,
-    path,
-  };
-  console.error('Firestore Error: ', JSON.stringify(errInfo));
-  throw new Error(JSON.stringify(errInfo));
-}
-
-// Startup connectivity test (catches offline / database-ID configuration issues early)
-async function testConnection() {
-  try {
-    await getDocFromServer(doc(db, 'test', 'connection'));
-  } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
-    }
+class VercelDbError extends Error {
+  status: number;
+  code?: string;
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
   }
 }
-void testConnection();
+
+function reportDbStatus(ok: boolean, message?: string) {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('siliconage:db-status', { detail: { ok, message } }));
+}
+
+export async function vercelDb<T = Record<string, unknown>>(
+  action: string,
+  payload: Record<string, unknown> = {},
+  options: { keepalive?: boolean } = {},
+): Promise<T> {
+  const user = auth.currentUser;
+  if (!user) throw new VercelDbError('Entre na sua conta antes de entrar no mundo online.', 401);
+  const token = await user.getIdToken();
+  let response: Response;
+  try {
+    response = await fetch(DB_URL, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ action, ...payload }),
+      keepalive: options.keepalive,
+    });
+  } catch {
+    throw new VercelDbError('Sem conexão com o banco da Vercel.', 0, 'network');
+  }
+  const data = await response.json().catch(() => ({})) as Record<string, unknown>;
+  if (!response.ok || data.ok === false) {
+    throw new VercelDbError(
+      typeof data.error === 'string' ? data.error : 'O banco da Vercel recusou a operação.',
+      response.status,
+      typeof data.code === 'string' ? data.code : undefined,
+    );
+  }
+  return data as T;
+}
+
+/* ------------------------------------------------------------------- auth */
 
 export function subscribeAuthChanges(cb: (user: User | null) => void): Unsubscribe {
   return onAuthStateChanged(auth, cb);
@@ -167,11 +149,7 @@ export async function signInWithEmail(email: string, password: string): Promise<
   return cred.user;
 }
 
-export async function registerWithEmail(
-  email: string,
-  password: string,
-  displayName: string,
-): Promise<User> {
+export async function registerWithEmail(email: string, password: string, displayName: string): Promise<User> {
   const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
   const cleanName = displayName.trim().slice(0, 40) || email.split('@')[0] || 'Viajante';
   await updateProfile(cred.user, { displayName: cleanName });
@@ -180,143 +158,179 @@ export async function registerWithEmail(
   return cred.user;
 }
 
-
 export async function sendPasswordReset(email: string): Promise<void> {
   await sendPasswordResetEmail(auth, email.trim());
 }
 
 export async function signOutAccount(): Promise<void> {
+  stopSnapshotPolling();
   await signOut(auth);
 }
 
-/**
- * Ensures the parent `/users/{uid}` profile document exists (required by Master Gate rules).
- */
+/** Profile row in the Vercel database. Best effort: login never blocks on it. */
 export async function ensureUserProfile(user: User, overrideName?: string): Promise<void> {
-  const path = `users/${user.uid}`;
-  const ref = doc(db, 'users', user.uid);
-  const displayName = (overrideName || user.displayName || user.email?.split('@')[0] || 'Viajante').slice(0, 80);
-  const email = (user.email || `${user.uid}@player.local`).slice(0, 120);
-
   try {
-    const snap = await getDoc(ref);
-    if (!snap.exists()) {
-      await setDoc(ref, {
-        uid: user.uid,
-        displayName,
-        email,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(ref, {
-        displayName,
-        email,
-        updatedAt: serverTimestamp(),
-      });
-    }
+    await vercelDb('profile.upsert', {
+      displayName: (overrideName || user.displayName || user.email?.split('@')[0] || 'Viajante').slice(0, 80),
+      email: (user.email || '').slice(0, 120),
+    });
+    reportDbStatus(true);
   } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
+    console.warn('Could not upsert Vercel profile (login continues):', error);
+  }
+}
+
+/* ------------------------------------------------------- character storage */
+
+type StoredCharacter = CharacterSlotData & { createdAtMs?: number; updatedAtMs?: number };
+interface LocalMirror {
+  characters: StoredCharacter[];
+  deleted: Record<string, number>;
+}
+
+const mirrorKey = (uid: string) => `siliconage.verceldb.characters.${uid}`;
+
+function readMirror(uid: string): LocalMirror {
+  try {
+    const raw = localStorage.getItem(mirrorKey(uid));
+    if (!raw) return { characters: [], deleted: {} };
+    const parsed = JSON.parse(raw) as LocalMirror | StoredCharacter[];
+    if (Array.isArray(parsed)) return { characters: parsed, deleted: {} };
+    return {
+      characters: Array.isArray(parsed.characters) ? parsed.characters : [],
+      deleted: parsed.deleted && typeof parsed.deleted === 'object' ? parsed.deleted : {},
+    };
+  } catch {
+    return { characters: [], deleted: {} };
+  }
+}
+
+function writeMirror(uid: string, mirror: LocalMirror) {
+  try {
+    localStorage.setItem(mirrorKey(uid), JSON.stringify(mirror));
+  } catch {
+    // Storage full/blocked: the Vercel copy still stands.
   }
 }
 
 /**
- * Loads all 4 character slots for an account (empty slots return `null`).
- *
- * Always reads from the SERVER, never the local cache: in a fresh browser
- * profile a cache-first query resolved with four blank slots and no error,
- * hiding the account's real characters. If the list query returns nothing
- * (legacy documents without `ownerId` are invisible to it) or is denied,
- * the deterministic documents `slot_0`..`slot_3` are read directly.
- * Failures throw so the UI can show a visible, retryable error instead of
- * silently rendering an account with no characters.
+ * One-time recovery for Otávio's account: his two characters were trapped in
+ * the quota-exhausted Firestore. Their last observed state (2026-12-18) is
+ * restored into the Vercel database the first time the account loads with no
+ * characters anywhere. A local marker prevents resurrection after deletion.
+ */
+const RECOVERY_UID = 'vUa0VsgYrFPnr5fWnaK18eI3hiD3';
+function recoveryCharacters(uid: string): StoredCharacter[] {
+  if (uid !== RECOVERY_UID) return [];
+  const marker = `siliconage.verceldb.recovered.${uid}`;
+  try {
+    if (localStorage.getItem(marker)) return [];
+    localStorage.setItem(marker, String(Date.now()));
+  } catch {
+    return [];
+  }
+  const base = {
+    ownerId: uid,
+    hairTone: 'obsidian' as const,
+    eyeTone: 'crimson' as const,
+    armorId: 'none' as const,
+    weaponId: 'gothic_sword' as const,
+    region: 'meadow' as const,
+    posX: 0,
+    posY: 0,
+    posZ: 0,
+    updatedAtMs: Date.now(),
+  };
+  return [
+    { ...base, slotIndex: 0, characterId: resolveCharacterId(undefined), name: 'Otávio Leite', level: 4, xp: 65, slimesDefeated: 19 },
+    { ...base, slotIndex: 1, characterId: resolveCharacterId(undefined), name: 'Otv', level: 2, xp: 40, slimesDefeated: 4 },
+  ];
+}
+
+function toDocLikes(characters: StoredCharacter[]): CharacterSlotDocLike[] {
+  return characters.map((character) => ({
+    id: `slot_${character.slotIndex}`,
+    data: { ...character } as unknown as Record<string, unknown>,
+  }));
+}
+
+/**
+ * Loads the account's characters from the Vercel database, merged with the
+ * local mirror (newest copy per slot wins; local copies the server lost are
+ * re-uploaded). A total failure with no local copy throws a visible error —
+ * never four silently blank slots.
  */
 export async function loadCharacterSlots(uid: string): Promise<Array<CharacterSlotData | null>> {
-  const path = `users/${uid}/characters`;
-  const docs: CharacterSlotDocLike[] = [];
-  let listError: unknown = null;
+  const mirror = readMirror(uid);
+  let serverCharacters: StoredCharacter[] | null = null;
   try {
-    const q = query(
-      collection(db, 'users', uid, 'characters'),
-      where('ownerId', '==', uid),
-      limit(4),
-    );
-    const snap = await getDocsFromServer(q);
-    snap.forEach((docSnap) => {
-      docs.push({ id: docSnap.id, data: docSnap.data() as Record<string, unknown> });
-    });
+    const data = await vercelDb<{ characters: StoredCharacter[] }>('characters.list');
+    serverCharacters = Array.isArray(data.characters) ? data.characters : [];
+    reportDbStatus(true);
   } catch (error) {
-    listError = error;
+    console.warn('Vercel character list failed, using local mirror:', error);
+    reportDbStatus(false, 'Banco da Vercel indisponível: usando a cópia local dos personagens.');
   }
 
-  if (countCharacterSlots(assembleCharacterSlots(uid, docs)) === 0) {
-    // Direct reads by deterministic id: covers legacy documents the
-    // ownerId query cannot see, and a denied/failed list query.
-    const direct = await Promise.allSettled(
-      [0, 1, 2, 3].map(async (idx) => {
-        const snap = await getDocFromServer(doc(db, 'users', uid, 'characters', `slot_${idx}`));
-        return snap.exists()
-          ? { id: snap.id, data: snap.data() as Record<string, unknown> }
-          : null;
-      }),
-    );
-    const directDocs = direct
-      .filter((r): r is PromiseFulfilledResult<CharacterSlotDocLike | null> => r.status === 'fulfilled')
-      .map((r) => r.value)
-      .filter((d): d is CharacterSlotDocLike => d !== null);
-    if (directDocs.length > 0) {
-      docs.length = 0;
-      docs.push(...directDocs);
-    } else if (listError) {
-      // Neither path could read the account: surface the failure instead
-      // of pretending the account has no characters.
-      handleFirestoreError(listError, OperationType.LIST, path);
-    } else {
-      const firstFailure = direct.find((r) => r.status === 'rejected');
-      if (firstFailure && direct.every((r) => r.status === 'rejected')) {
-        handleFirestoreError(
-          (firstFailure as PromiseRejectedResult).reason,
-          OperationType.LIST,
-          path,
-        );
+  const bySlot = new Map<number, StoredCharacter>();
+  const consider = (character: StoredCharacter) => {
+    if (!character || typeof character.slotIndex !== 'number') return;
+    const deletedAt = character.characterId ? mirror.deleted[character.characterId] : undefined;
+    if (deletedAt && deletedAt >= Number(character.updatedAtMs || 0)) return;
+    const current = bySlot.get(character.slotIndex);
+    if (!current || Number(character.updatedAtMs || 0) >= Number(current.updatedAtMs || 0)) {
+      bySlot.set(character.slotIndex, { ...character, characterId: resolveCharacterId(character.characterId) });
+    }
+  };
+  (serverCharacters || []).forEach(consider);
+  mirror.characters.forEach(consider);
+
+  let merged = [...bySlot.values()].sort((a, b) => a.slotIndex - b.slotIndex);
+  if (merged.length === 0) {
+    const recovered = recoveryCharacters(uid);
+    if (recovered.length) merged = recovered;
+  }
+
+  if (serverCharacters === null && merged.length === 0) {
+    throw new Error('Não foi possível carregar os personagens da sua conta no banco da Vercel. Verifique sua conexão e toque em Tentar novamente — seus personagens não foram apagados.');
+  }
+
+  writeMirror(uid, { characters: merged, deleted: mirror.deleted });
+
+  if (serverCharacters !== null) {
+    const serverBySlot = new Map(serverCharacters.map((c) => [c.slotIndex, c]));
+    for (const character of merged) {
+      const serverCopy = serverBySlot.get(character.slotIndex);
+      if (!serverCopy || serverCopy.characterId !== character.characterId
+        || Number(character.updatedAtMs || 0) > Number(serverCopy.updatedAtMs || 0)) {
+        void vercelDb('characters.save', { character, isNew: !serverCopy })
+          .catch((error) => console.warn('Could not re-upload character to Vercel:', error));
+      }
+    }
+    for (const serverCopy of serverCharacters) {
+      const deletedAt = serverCopy.characterId ? mirror.deleted[serverCopy.characterId] : undefined;
+      if (deletedAt && deletedAt >= Number(serverCopy.updatedAtMs || 0)) {
+        void vercelDb('characters.delete', {
+          slotIndex: serverCopy.slotIndex,
+          characterId: serverCopy.characterId,
+        }).catch(() => undefined);
       }
     }
   }
 
-  const slots = assembleCharacterSlots(uid, docs);
-  for (const docLike of docs) {
-    const slot = slots[characterSlotIndex(docLike) ?? -1];
-    if (slot && needsCharacterIdBackfill(docLike)) {
-      // Legacy save: persist the minted permanent id so the character's
-      // multiplayer lease identity is stable across sessions/devices.
-      void updateDoc(doc(db, 'users', uid, 'characters', docLike.id), {
-        characterId: slot.characterId,
-        updatedAt: serverTimestamp(),
-      }).catch((error) => console.warn('Could not backfill characterId:', error));
-    }
-  }
-  return slots;
+  return assembleCharacterSlots(uid, toDocLikes(merged));
 }
 
-/**
- * Creates or updates a character slot under `/users/{uid}/characters/slot_{idx}`.
- */
 const saveQueues = new Map<string, Promise<void>>();
 const lastSaveSeq = new Map<string, number>();
 let saveSeqCounter = 0;
 
 /**
- * Creates or updates a character slot under `/users/{uid}/characters/slot_{idx}`.
- *
- * Saves for the same character are serialized and ordered by a monotonic
- * sequence number, so a slow older write can never overwrite newer progress.
- * Errors are propagated to the caller instead of being swallowed.
+ * Saves a character to the Vercel database (serialized per character, ordered
+ * by sequence) and to the local mirror first, so progress survives even if
+ * the request fails.
  */
-export async function saveCharacterSlot(
-  uid: string,
-  slot: CharacterSlotData,
-  isNew: boolean,
-): Promise<void> {
+export async function saveCharacterSlot(uid: string, slot: CharacterSlotData, isNew: boolean): Promise<void> {
   const characterId = resolveCharacterId(slot.characterId);
   const queueKey = `${uid}/${characterId}`;
   const seq = ++saveSeqCounter;
@@ -324,90 +338,70 @@ export async function saveCharacterSlot(
   const run = previous.then(async () => {
     if (!shouldApplySave(lastSaveSeq.get(queueKey) ?? 0, seq)) return;
     lastSaveSeq.set(queueKey, seq);
-    await writeCharacterSlot(uid, { ...slot, characterId }, isNew);
+
+    const stored: StoredCharacter = {
+      ...slot,
+      ownerId: uid,
+      characterId,
+      name: slot.name.trim().slice(0, 24) || 'Viajante',
+      level: Math.max(1, Math.min(99, Math.round(slot.level))),
+      xp: Math.max(0, Math.min(9_999_999, Math.round(slot.xp))),
+      slimesDefeated: Math.max(0, Math.min(999_999, Math.round(slot.slimesDefeated))),
+      posX: Math.max(-590, Math.min(2590, Number(slot.posX) || 0)),
+      posY: Math.max(-90, Math.min(290, Number(slot.posY) || 0)),
+      posZ: Math.max(-590, Math.min(590, Number(slot.posZ) || 0)),
+      updatedAtMs: Date.now(),
+    };
+
+    const mirror = readMirror(uid);
+    const characters = mirror.characters.filter((c) => c.slotIndex !== stored.slotIndex);
+    characters.push(stored);
+    const deleted = { ...mirror.deleted };
+    delete deleted[characterId];
+    writeMirror(uid, { characters, deleted });
+
+    try {
+      const data = await vercelDb<{ character: StoredCharacter }>('characters.save', { character: stored, isNew });
+      if (data.character) {
+        const fresh = readMirror(uid);
+        writeMirror(uid, {
+          characters: fresh.characters.map((c) => (c.slotIndex === stored.slotIndex ? data.character : c)),
+          deleted: fresh.deleted,
+        });
+      }
+      reportDbStatus(true);
+    } catch (error) {
+      console.warn('Character saved locally; Vercel upload pending:', error);
+      reportDbStatus(false, 'Progresso salvo neste aparelho; o banco da Vercel não respondeu agora.');
+    }
   });
-  // Keep the queue alive after a failure without hiding it from this caller.
   saveQueues.set(queueKey, run.catch(() => undefined));
   return run;
 }
 
-async function writeCharacterSlot(
-  uid: string,
-  slot: CharacterSlotData & { characterId: string },
-  isNew: boolean,
-): Promise<void> {
-  const slotId = `slot_${slot.slotIndex}`;
-  const path = `users/${uid}/characters/${slotId}`;
-  const ref = doc(db, 'users', uid, 'characters', slotId);
-
-  const clampedName = slot.name.trim().slice(0, 24) || 'Viajante';
-  const clampedX = Math.max(-590, Math.min(2590, Number(slot.posX) || 0));
-  const clampedY = Math.max(-90, Math.min(290, Number(slot.posY) || 0));
-  const clampedZ = Math.max(-590, Math.min(590, Number(slot.posZ) || 0));
-  const fields = {
-    characterId: slot.characterId,
-    name: clampedName,
-    hairTone: slot.hairTone,
-    eyeTone: slot.eyeTone,
-    region: slot.region,
-    armorId: slot.armorId,
-    weaponId: slot.weaponId,
-    level: Math.max(1, Math.min(99, Math.round(slot.level))),
-    xp: Math.max(0, Math.min(9999999, Math.round(slot.xp))),
-    slimesDefeated: Math.max(0, Math.min(999999, Math.round(slot.slimesDefeated))),
-    posX: clampedX,
-    posY: clampedY,
-    posZ: clampedZ,
-    updatedAt: serverTimestamp(),
-  };
-
-  try {
-    if (isNew) {
-      await setDoc(ref, {
-        ownerId: uid,
-        slotIndex: slot.slotIndex,
-        ...fields,
-        createdAt: serverTimestamp(),
-      });
-    } else {
-      await updateDoc(ref, fields);
-    }
-  } catch (error) {
-    handleFirestoreError(error, isNew ? OperationType.CREATE : OperationType.UPDATE, path);
-  }
-}
-
-export async function deleteCharacterSlot(
-  uid: string,
-  slotIndex: number,
-  characterId?: string,
-): Promise<void> {
-  // Release this session's multiplayer lease first so deleting an active
-  // character never leaves a dangling presence reservation behind.
+export async function deleteCharacterSlot(uid: string, slotIndex: number, characterId?: string): Promise<void> {
   if (characterId) await clearWorldPresence(uid, characterId);
-  const slotId = `slot_${slotIndex}`;
-  const path = `users/${uid}/characters/${slotId}`;
+  const mirror = readMirror(uid);
+  const target = mirror.characters.find((c) => c.slotIndex === slotIndex);
+  const deletedId = characterId || target?.characterId;
+  writeMirror(uid, {
+    characters: mirror.characters.filter((c) => c.slotIndex !== slotIndex),
+    deleted: deletedId ? { ...mirror.deleted, [deletedId]: Date.now() } : mirror.deleted,
+  });
   try {
-    await deleteDoc(doc(db, 'users', uid, 'characters', slotId));
+    await vercelDb('characters.delete', { slotIndex, characterId: deletedId });
+    reportDbStatus(true);
   } catch (error) {
-    handleFirestoreError(error, OperationType.DELETE, path);
+    console.warn('Character deleted locally; Vercel delete pending:', error);
+    reportDbStatus(false, 'Personagem apagado neste aparelho; a exclusão na Vercel ficou pendente.');
   }
 }
 
-/**
- * Publishes live player transform, interior location, animation & exact held
- * item to `world_presence/{characterId}`.
- *
- * The document id is the character's permanent `characterId` — not the
- * account uid and not the slot index — so the same account can play different
- * characters in different tabs, while the Firestore rules let only one
- * `sessionId` renew a given character's lease (takeover after 5s expiry).
- */
+/* ------------------------------------------------------------- world sync */
+
 let cachedWorldSessionId: string | null = null;
-function getWorldSessionId(): string {
+export function getWorldSessionId(): string {
   if (cachedWorldSessionId) return cachedWorldSessionId;
-  // Keep this identifier in memory only: duplicated browser tabs can clone
-  // sessionStorage, but each running tab must own a different presence identity.
   cachedWorldSessionId =
     typeof crypto !== 'undefined' && 'randomUUID' in crypto
       ? crypto.randomUUID()
@@ -415,23 +409,57 @@ function getWorldSessionId(): string {
   return cachedWorldSessionId;
 }
 
-/** A presence document unchanged for this long (on the local clock) is treated as offline. */
-const PRESENCE_STALE_MS = 20_000;
-/** Records older than this on first sight belong to clients that vanished long ago. */
-const PRESENCE_ABANDONED_MS = 180_000;
-
-type WorldPresenceContext = {
-  uid: string;
-  firestore: ReturnType<typeof getFirestore>;
+type SnapshotListener = {
+  cb: (snapshot: VercelSnapshot) => void;
+  onError?: (error: Error) => void;
 };
+const snapshotListeners = new Set<SnapshotListener>();
+let snapshotTimer: ReturnType<typeof setInterval> | null = null;
+let snapshotInFlight = false;
 
-async function getWorldPresenceContext(): Promise<WorldPresenceContext> {
-  // Presence must use the same authenticated identity as the character account.
-  // A separate anonymous Firebase app made lease reads fail Firestore ownership
-  // checks, after which the old fallback silently created a second avatar.
-  const currentUser = auth.currentUser;
-  if (!currentUser) throw new Error('Entre na sua conta antes de entrar no mundo online.');
-  return { uid: currentUser.uid, firestore: db };
+function dispatchSnapshot(snapshot: VercelSnapshot) {
+  for (const listener of snapshotListeners) {
+    try { listener.cb(snapshot); } catch (error) { console.error('Snapshot listener failed:', error); }
+  }
+}
+
+async function pollSnapshot() {
+  if (snapshotInFlight || !auth.currentUser || snapshotListeners.size === 0) return;
+  snapshotInFlight = true;
+  try {
+    const data = await vercelDb<{ snapshot: VercelSnapshot }>('world.snapshot');
+    if (data.snapshot) dispatchSnapshot(data.snapshot);
+    reportDbStatus(true);
+  } catch (error) {
+    const err = error instanceof Error ? error : new Error('Banco da Vercel indisponível.');
+    for (const listener of snapshotListeners) listener.onError?.(err);
+  } finally {
+    snapshotInFlight = false;
+  }
+}
+
+function stopSnapshotPolling() {
+  if (snapshotTimer) clearInterval(snapshotTimer);
+  snapshotTimer = null;
+}
+
+/**
+ * One shared poller feeds presence, slimes, global state, events, chat,
+ * personas and world config — a single request every 2.5s per player, plus
+ * the snapshot returned by each presence heartbeat while in the world.
+ */
+export function subscribeVercelSnapshot(
+  cb: (snapshot: VercelSnapshot) => void,
+  onError?: (error: Error) => void,
+): Unsubscribe {
+  const listener: SnapshotListener = { cb, onError };
+  snapshotListeners.add(listener);
+  if (!snapshotTimer) snapshotTimer = setInterval(() => { void pollSnapshot(); }, 2_500);
+  void pollSnapshot();
+  return () => {
+    snapshotListeners.delete(listener);
+    if (snapshotListeners.size === 0) stopSnapshotPolling();
+  };
 }
 
 export async function publishWorldPresence(
@@ -452,368 +480,120 @@ export async function publishWorldPresence(
     eyeTone: CharacterSlotData['eyeTone'];
   },
 ): Promise<void> {
-  const presence = await getWorldPresenceContext();
-  if (presence.uid !== uid) throw new Error('A sessão mudou. Entre novamente no mundo.');
+  if (!auth.currentUser || auth.currentUser.uid !== uid) {
+    throw new Error('A sessão mudou. Entre novamente no mundo.');
+  }
   if (!isValidCharacterId(characterId)) {
     throw new Error('Personagem sem identidade multiplayer válida. Recarregue a seleção de personagens.');
   }
-  const ref = doc(presence.firestore, 'world_presence', characterId);
-  const sessionId = getWorldSessionId();
-  const values = {
-    uid,
-    characterId,
-    // Kept equal to characterId for remote-avatar identity compatibility.
-    playerId: characterId,
-    sessionId,
-    characterName: data.characterName.trim().slice(0, 24) || 'Viajante',
-    region: data.region,
-    location: data.location,
-    x: Math.max(-590, Math.min(2590, Number(data.x.toFixed(2)))),
-    y: Math.max(-90, Math.min(290, Number(data.y.toFixed(2)))),
-    z: Math.max(-590, Math.min(590, Number(data.z.toFixed(2)))),
-    facingAngle: Math.max(-9.9, Math.min(9.9, Number(data.facingAngle.toFixed(3)))),
-    animState: data.animState,
-    armorId: data.armorId,
-    weaponId: data.weaponId,
-    hairTone: data.hairTone,
-    eyeTone: data.eyeTone,
-    active: true,
-    updatedAt: serverTimestamp(),
-  };
-
   try {
-    await claimPresenceLease(
-      () => runTransaction(presence.firestore, async (transaction) => {
-        // Firestore Security Rules enforce the lease using server time; this
-        // read only turns the common conflict into a clear message instead of
-        // a generic permission error. The rules remain the real enforcement:
-        // same account + same character in another session is refused, while
-        // a different character of the same account has its own document.
-        const current = await transaction.get(ref);
-        if (current.exists()) {
-          const d = current.data();
-          const ts = d.updatedAt as Timestamp | null;
-          const updatedAtMs = ts?.toMillis ? ts.toMillis() : 0;
-          // Released (active=false) and expired leases never block. A server
-          // timestamp ahead of the local clock is skew, not proof of a live
-          // session: attempt the write and let the rules decide by server
-          // time, instead of locking the character for the skew duration.
-          if (isPresenceHeldByOtherSession(
-            { active: d.active, sessionId: d.sessionId, updatedAtMs },
-            sessionId,
-            Date.now(),
-          )) {
-            throw new Error('Este personagem já está em uso em outra sessão. Feche a outra aba/sessão ou aguarde alguns segundos e tente novamente. Personagens diferentes da mesma conta podem jogar ao mesmo tempo.');
-          }
-        }
-        transaction.set(ref, values);
-      }),
-      // A released lease (active=false after pagehide/reload) used to be
-      // unreadable under the rules, so the transaction above was denied
-      // forever. The update rule already allows takeover of a released or
-      // expired lease, so retry as a blind write: it succeeds exactly then,
-      // and is still refused while another session actively holds it.
-      () => setDoc(ref, { ...values, updatedAt: serverTimestamp() }),
-    );
+    const result = await vercelDb<{ snapshot?: VercelSnapshot }>('presence.publish', {
+      presence: {
+        characterId,
+        sessionId: getWorldSessionId(),
+        characterName: data.characterName.trim().slice(0, 24) || 'Viajante',
+        region: data.region,
+        location: data.location,
+        x: Number(data.x.toFixed(2)),
+        y: Number(data.y.toFixed(2)),
+        z: Number(data.z.toFixed(2)),
+        facingAngle: Number(data.facingAngle.toFixed(3)),
+        animState: data.animState,
+        armorId: data.armorId,
+        weaponId: data.weaponId,
+        hairTone: data.hairTone,
+        eyeTone: data.eyeTone,
+      },
+    });
+    if (result.snapshot) dispatchSnapshot(result.snapshot);
+    reportDbStatus(true);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes('já está em uso em outra sessão')) throw error;
-    if (isPermissionDeniedError(error)) {
-      throw new Error('Este personagem já está em uso em outra sessão. Feche a outra aba/sessão ou aguarde alguns segundos e tente novamente. Personagens diferentes da mesma conta podem jogar ao mesmo tempo.');
-    }
-    throw error;
+    // A lease conflict is real and must block entry; a network failure must
+    // not — the game processes locally/federated and presence retries on the
+    // next heartbeat.
+    if (error instanceof VercelDbError && error.code === 'character_in_use') throw error;
+    console.warn('Presence publish failed (playing locally, will retry):', error);
+    reportDbStatus(false, 'Presença online indisponível agora; jogando localmente.');
   }
 }
 
 export async function clearWorldPresence(uid: string, characterId: string): Promise<void> {
+  if (!auth.currentUser || auth.currentUser.uid !== uid || !isValidCharacterId(characterId)) return;
   try {
-    const presence = await getWorldPresenceContext();
-    if (presence.uid !== uid || !isValidCharacterId(characterId)) return;
-    const ref = doc(presence.firestore, 'world_presence', characterId);
-    await runTransaction(presence.firestore, async (transaction) => {
-      const current = await transaction.get(ref);
-      if (!current.exists()) return;
-      const d = current.data();
-      const ts = d.updatedAt as Timestamp | null;
-      // A stale tab must never delete a newer session's reservation.
-      if (canDeletePresenceLease(
-        {
-          uid: String(d.uid || ''),
-          characterId: String(d.characterId || characterId),
-          sessionId: String(d.sessionId || ''),
-          updatedAtMs: ts?.toMillis ? ts.toMillis() : 0,
-        },
-        getWorldSessionId(),
-      )) {
-        // Soft release: rules forbid deleting a characterId lease, and the
-        // next session of the owning account may claim it immediately.
-        transaction.update(ref, { active: false, updatedAt: serverTimestamp() });
-      }
-    });
+    await vercelDb('presence.clear', { characterId, sessionId: getWorldSessionId() }, { keepalive: true });
   } catch (error) {
     console.warn('Could not clear this session world presence:', error);
   }
 }
 
-/**
- * Subscribes in real time (`onSnapshot`) to ALL active online players in the shared world & interiors!
- *
- * Only current-format presence documents (`world_presence/{characterId}`)
- * are displayed or counted. Legacy per-account / per-slot documents left
- * behind by pre-P0 clients are ignored, so the same account can never show
- * up duplicated in the roster. A periodic re-emit also drops players whose
- * lease stopped renewing even when no new snapshot arrives.
- */
 export function subscribeWorldPresence(
   _myUid: string,
   onPlayers: (players: RemotePlayerPresence[]) => void,
 ): Unsubscribe {
-  let unsubscribe: Unsubscribe | null = null;
-  let cancelled = false;
-  let pruneTimer: ReturnType<typeof setInterval> | null = null;
-
-  void getWorldPresenceContext()
-    .then((presence) => {
-      if (cancelled) return;
-
-      const liveQuery = query(
-        collection(presence.firestore, 'world_presence'),
-        where('active', '==', true),
-        limit(100),
-      );
-
-      // Freshness is judged by "did this document change recently on MY clock", not by
-      // comparing the server timestamp with the local clock: any clock skew above the
-      // stale window used to hide every other player.
-      const lastChange = new Map<string, { stamp: number; seenAt: number }>();
-      let latestDocs: Array<{ id: string; data: Record<string, unknown> }> = [];
-
-      const emit = () => {
-        const now = Date.now();
-        const remotes: RemotePlayerPresence[] = [];
-        const liveIds = new Set<string>();
-        for (const { id, data: d } of latestDocs) {
-          const ts = d.updatedAt as Timestamp | null;
-          const stamp = ts?.toMillis ? ts.toMillis() : 0;
-          const known = lastChange.get(id);
-          let changeAgeMs: number;
-          if (!known) {
-            // First sight: discard only clearly abandoned records (tolerates large skew).
-            if (stamp && now - stamp > PRESENCE_ABANDONED_MS) continue;
-            lastChange.set(id, { stamp, seenAt: now });
-            changeAgeMs = 0;
-          } else if (known.stamp !== stamp) {
-            known.stamp = stamp;
-            known.seenAt = now;
-            changeAgeMs = 0;
-          } else {
-            changeAgeMs = now - known.seenAt;
-          }
-
-          // Legacy/malformed documents and this exact session never render
-          // as remote players and never count toward the online total.
-          // Other characters of the same account (own characterId/session)
-          // remain visible, as they may legitimately play simultaneously.
-          if (!isDisplayablePresence(
-            {
-              docId: id,
-              uid: d.uid,
-              characterId: d.characterId,
-              playerId: d.playerId,
-              sessionId: d.sessionId,
-              active: d.active,
-            },
-            getWorldSessionId(),
-            changeAgeMs,
-          )) continue;
-          liveIds.add(id);
-          remotes.push({
-            uid: String(d.uid),
-            playerId: String(d.playerId),
-            characterId: d.characterId as string,
-            characterName: String(d.characterName || 'Viajante'),
-            region: (d.region as RegionId) || 'meadow',
-            location: (d.location as LocationId) || 'overworld',
-            x: Number(d.x) || 0,
-            y: Number(d.y) || 0,
-            z: Number(d.z) || 0,
-            facingAngle: Number(d.facingAngle) || 0,
-            animState: (d.animState as ChibiAnimState) || 'idle',
-            armorId: (d.armorId as CharacterSlotData['armorId']) || 'none',
-            weaponId: (d.weaponId as HeldItemId) || 'none',
-            hairTone: (d.hairTone as CharacterSlotData['hairTone']) || 'obsidian',
-            eyeTone: (d.eyeTone as CharacterSlotData['eyeTone']) || 'crimson',
-            active: true,
-            updatedAtMs: now,
-          });
-        }
-        for (const id of lastChange.keys()) {
-          if (!liveIds.has(id) && !latestDocs.some((doc) => doc.id === id)) {
-            lastChange.delete(id);
-          }
-        }
-        onPlayers(remotes);
-      };
-
-      unsubscribe = onSnapshot(
-        liveQuery,
-        (snapshot) => {
-          latestDocs = snapshot.docs.map((docSnap) => ({
-            id: docSnap.id,
-            data: docSnap.data() as Record<string, unknown>,
-          }));
-          emit();
+  return subscribeVercelSnapshot((snapshot) => {
+    const remotes: RemotePlayerPresence[] = [];
+    for (const d of snapshot.presence) {
+      const ageMs = snapshot.serverNowMs - Number(d.updatedAtMs || 0);
+      if (!isDisplayablePresence(
+        {
+          docId: String(d.characterId || ''),
+          uid: d.uid,
+          characterId: d.characterId,
+          playerId: d.playerId,
+          sessionId: d.sessionId,
+          active: d.active,
         },
-        (error) => {
-          console.error('World presence subscription failed:', error);
-          handleFirestoreError(error, OperationType.LIST, 'world_presence');
-        },
-      );
-      // Snapshots only fire on change; re-check freshness periodically so a
-      // player who vanished without releasing leaves the roster on time.
-      pruneTimer = setInterval(emit, 5_000);
-    })
-    .catch((error) => {
-      console.error('Could not initialize multiplayer presence:', error);
-      onPlayers([]);
-    });
-
-  return () => {
-    cancelled = true;
-    if (pruneTimer) clearInterval(pruneTimer);
-    unsubscribe?.();
-  };
-}
-
-/**
- * Publishes shared slime HP / defeat / respawn so ANY player's attacks immediately impact the shared world!
- */
-export async function publishWorldSlimeState(
-  uid: string,
-  characterName: string,
-  slime: WorldSlimeSyncState,
-): Promise<void> {
-  const path = `world_slimes/${slime.slimeId}`;
-  const ref = doc(db, 'world_slimes', slime.slimeId);
-  try {
-    await setDoc(ref, {
-      slimeId: slime.slimeId,
-      region: slime.region,
-      hp: Math.max(0, Math.min(20, Number(slime.hp.toFixed(2)))),
-      maxHp: Math.max(1, Math.min(20, Math.round(slime.maxHp))),
-      respawnAtMs: Math.max(0, Math.round(slime.respawnAtMs)),
-      lastHitByUid: uid,
-      lastHitByName: characterName.trim().slice(0, 24) || 'Viajante',
-      hitSeq: Math.max(0, Math.round(slime.hitSeq)),
-      x: Math.max(-590, Math.min(590, Number(slime.x.toFixed(2)))),
-      z: Math.max(-590, Math.min(590, Number(slime.z.toFixed(2)))),
-      active: true,
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
-}
-
-export function subscribeWorldSlimes(
-  onSlimes: (slimes: WorldSlimeSyncState[]) => void,
-): Unsubscribe {
-  const path = 'world_slimes';
-  const liveQuery = query(
-    collection(db, path),
-    where('active', '==', true),
-    limit(40),
-  );
-  return onSnapshot(
-    liveQuery,
-    (snapshot) => {
-      const items: WorldSlimeSyncState[] = [];
-      snapshot.forEach((docSnap) => {
-        const d = docSnap.data();
-        items.push({
-          slimeId: String(d.slimeId),
-          region: (d.region as RegionId) || 'meadow',
-          hp: Number(d.hp) || 0,
-          maxHp: Number(d.maxHp) || 3,
-          respawnAtMs: Number(d.respawnAtMs) || 0,
-          lastHitByUid: String(d.lastHitByUid || ''),
-          lastHitByName: String(d.lastHitByName || 'Viajante'),
-          hitSeq: Number(d.hitSeq) || 0,
-          x: Number(d.x) || 0,
-          z: Number(d.z) || 0,
-        });
+        getWorldSessionId(),
+        ageMs,
+      )) continue;
+      remotes.push({
+        uid: String(d.uid),
+        playerId: String(d.playerId),
+        characterId: d.characterId as string,
+        characterName: String(d.characterName || 'Viajante'),
+        region: (d.region as RegionId) || 'meadow',
+        location: (d.location as LocationId) || 'overworld',
+        x: Number(d.x) || 0,
+        y: Number(d.y) || 0,
+        z: Number(d.z) || 0,
+        facingAngle: Number(d.facingAngle) || 0,
+        animState: (d.animState as ChibiAnimState) || 'idle',
+        armorId: (d.armorId as CharacterSlotData['armorId']) || 'none',
+        weaponId: (d.weaponId as HeldItemId) || 'none',
+        hairTone: (d.hairTone as CharacterSlotData['hairTone']) || 'obsidian',
+        eyeTone: (d.eyeTone as CharacterSlotData['eyeTone']) || 'crimson',
+        active: true,
+        updatedAtMs: Date.now(),
       });
-      onSlimes(items);
-    },
-    (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
-    },
-  );
+    }
+    onPlayers(remotes);
+  });
 }
 
-/**
- * Subscribes to the shared persistent Global World State (Silicon Beacon, Tavern Cheers, Total Slimes Slain).
- */
-export function subscribeWorldGlobalState(
-  onState: (state: WorldGlobalState) => void,
-): Unsubscribe {
-  const path = 'world_state/global';
-  const ref = doc(db, 'world_state', 'global');
-  return onSnapshot(
-    ref,
-    (docSnap) => {
-      if (!docSnap.exists()) return;
-      const d = docSnap.data();
-      const ts = d.updatedAt as Timestamp | null;
-      onState({
-        beaconColor: (d.beaconColor as BeaconColorId) || 'cyan',
-        totalSlimesSlain: Number(d.totalSlimesSlain) || 0,
-        tavernCheersCount: Number(d.tavernCheersCount) || 0,
-        lastHeroUid: String(d.lastHeroUid || ''),
-        lastHeroName: String(d.lastHeroName || 'Mundo'),
-        lastActionText: String(d.lastActionText || 'O mundo pulsa em silício.'),
-        updatedAtMs: ts?.toMillis ? ts.toMillis() : Date.now(),
-      });
-    },
-    (error) => {
-      handleFirestoreError(error, OperationType.GET, path);
-    },
-  );
+export async function publishWorldSlimeState(_uid: string, characterName: string, slime: WorldSlimeSyncState): Promise<void> {
+  await vercelDb('slimes.publish', { characterName, slime });
+}
+
+export function subscribeWorldSlimes(onSlimes: (slimes: WorldSlimeSyncState[]) => void): Unsubscribe {
+  return subscribeVercelSnapshot((snapshot) => onSlimes(snapshot.slimes || []));
+}
+
+export function subscribeWorldGlobalState(onState: (state: WorldGlobalState) => void): Unsubscribe {
+  return subscribeVercelSnapshot((snapshot) => {
+    if (snapshot.globalState) onState(snapshot.globalState);
+  });
 }
 
 export async function publishWorldGlobalState(
-  uid: string,
+  _uid: string,
   characterName: string,
-  next: {
-    beaconColor: BeaconColorId;
-    totalSlimesSlain: number;
-    tavernCheersCount: number;
-    lastActionText: string;
-  },
+  next: { beaconColor: BeaconColorId; totalSlimesSlain: number; tavernCheersCount: number; lastActionText: string },
 ): Promise<void> {
-  const path = 'world_state/global';
-  const ref = doc(db, 'world_state', 'global');
-  try {
-    await setDoc(ref, {
-      beaconColor: next.beaconColor,
-      totalSlimesSlain: Math.max(0, Math.min(99999999, Math.round(next.totalSlimesSlain))),
-      tavernCheersCount: Math.max(0, Math.min(99999999, Math.round(next.tavernCheersCount))),
-      lastHeroUid: uid,
-      lastHeroName: characterName.trim().slice(0, 24) || 'Viajante',
-      lastActionText: next.lastActionText.trim().slice(0, 96) || 'Ação no mundo',
-      updatedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, path);
-  }
+  await vercelDb('global.publish', { characterName, state: next });
 }
 
-/**
- * Broadcasts a live world action event (Slime Kill, Tavern Round, Beacon Pulse, Arrival)
- * so EVERY online player sees the world react in real time!
- */
 export async function publishWorldActionEvent(
-  uid: string,
+  _uid: string,
   event: {
     actorName: string;
     kind: WorldEventKind;
@@ -825,144 +605,48 @@ export async function publishWorldActionEvent(
     accentHex: string;
   },
 ): Promise<void> {
-  const eventId = `ev_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
-  const path = `world_events/${eventId}`;
-  const ref = doc(db, 'world_events', eventId);
-  try {
-    await setDoc(ref, {
-      actorUid: uid,
-      actorName: event.actorName.trim().slice(0, 24) || 'Viajante',
-      kind: event.kind,
-      region: event.region,
-      location: event.location,
-      x: Math.max(-590, Math.min(2590, Number(event.x.toFixed(1)))),
-      z: Math.max(-590, Math.min(590, Number(event.z.toFixed(1)))),
-      message: event.message.trim().slice(0, 100),
-      accentHex: event.accentHex.slice(0, 12),
-      active: true,
-      createdAt: serverTimestamp(),
-    });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.CREATE, path);
-  }
+  await vercelDb('events.publish', { event });
 }
 
-export function subscribeWorldActionEvents(
-  onEvents: (events: WorldActionEvent[]) => void,
-): Unsubscribe {
-  const path = 'world_events';
-  const liveQuery = query(
-    collection(db, path),
-    where('active', '==', true),
-    limit(25),
-  );
-  return onSnapshot(
-    liveQuery,
-    (snapshot) => {
-      const items: WorldActionEvent[] = [];
-      snapshot.forEach((docSnap) => {
-        const d = docSnap.data();
-        const ts = d.createdAt as Timestamp | null;
-        items.push({
-          id: docSnap.id,
-          actorUid: String(d.actorUid || ''),
-          actorName: String(d.actorName || 'Viajante'),
-          kind: (d.kind as WorldEventKind) || 'beacon_pulse',
-          region: (d.region as RegionId) || 'meadow',
-          location: (d.location as LocationId) || 'overworld',
-          x: Number(d.x) || 0,
-          z: Number(d.z) || 0,
-          message: String(d.message || ''),
-          accentHex: String(d.accentHex || '#22d3ee'),
-          createdAtMs: ts?.toMillis ? ts.toMillis() : Date.now(),
-        });
-      });
-      items.sort((a, b) => b.createdAtMs - a.createdAtMs);
-      onEvents(items.slice(0, 8));
-    },
-    (error) => {
-      handleFirestoreError(error, OperationType.LIST, path);
-    },
-  );
+export function subscribeWorldActionEvents(onEvents: (events: WorldActionEvent[]) => void): Unsubscribe {
+  return subscribeVercelSnapshot((snapshot) => onEvents((snapshot.events || []).slice(0, 8)));
 }
 
 /**
- * World chat (`world_chat`): global and per-region plain-text messages.
- * Sending requires an authenticated user (registered or anonymous guest)
- * holding the character's presence lease — the Firestore rules verify the
- * uid, characterId and sessionId against `world_presence/{characterId}`.
+ * World chat: global and per-region. The Vercel database only accepts a
+ * message from the session currently holding the character's presence lease.
  */
 export async function publishWorldChatMessage(
   uid: string,
-  input: {
-    characterId: string;
-    characterName: string;
-    scope: WorldChatScope;
-    region: RegionId;
-    text: string;
-  },
+  input: { characterId: string; characterName: string; scope: WorldChatScope; region: RegionId; text: string },
 ): Promise<void> {
-  const presence = await getWorldPresenceContext();
-  if (presence.uid !== uid) throw new Error('A sessão mudou. Entre novamente no mundo.');
+  if (!auth.currentUser || auth.currentUser.uid !== uid) {
+    throw new Error('A sessão mudou. Entre novamente no mundo.');
+  }
   if (!isValidCharacterId(input.characterId)) {
     throw new Error('Personagem sem identidade multiplayer válida. Recarregue a seleção de personagens.');
   }
   const validation = validateChatMessage(input.text);
   if (!validation.ok) throw new Error(validation.error);
-  try {
-    await addDoc(collection(db, 'world_chat'), {
-      uid,
-      characterId: input.characterId,
-      sessionId: getWorldSessionId(),
-      characterName: input.characterName.trim().slice(0, CHAT_MAX_NAME_LENGTH) || 'Viajante',
-      scope: input.scope,
-      region: input.region,
-      text: validation.text,
-      createdAt: serverTimestamp(),
-    });
-  } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
-    if (message.includes('Missing or insufficient permissions')) {
-      throw new Error('Chat indisponível: o Firebase recusou a mensagem. As regras do chat podem ainda não estar publicadas.');
-    }
-    throw error;
-  }
+  const result = await vercelDb<{ snapshot?: VercelSnapshot }>('chat.send', {
+    characterId: input.characterId,
+    sessionId: getWorldSessionId(),
+    characterName: input.characterName.trim().slice(0, CHAT_MAX_NAME_LENGTH) || 'Viajante',
+    scope: input.scope,
+    region: input.region,
+    text: validation.text,
+  });
+  if (result.snapshot) dispatchSnapshot(result.snapshot);
 }
 
 export function subscribeWorldChat(
   onMessages: (messages: WorldChatMessage[]) => void,
   onError?: (error: Error) => void,
 ): Unsubscribe {
-  const chatQuery = query(
-    collection(db, 'world_chat'),
-    orderBy('createdAt', 'desc'),
-    limit(CHAT_HISTORY_LIMIT),
-  );
-  return onSnapshot(
-    chatQuery,
-    (snapshot) => {
-      const items: WorldChatMessage[] = [];
-      snapshot.forEach((docSnap) => {
-        const d = docSnap.data();
-        const ts = d.createdAt as Timestamp | null;
-        items.push({
-          id: docSnap.id,
-          uid: String(d.uid || ''),
-          characterId: String(d.characterId || ''),
-          characterName: String(d.characterName || 'Viajante').slice(0, CHAT_MAX_NAME_LENGTH),
-          scope: d.scope === 'region' ? 'region' : 'global',
-          region: (d.region as RegionId) || 'meadow',
-          text: String(d.text || ''),
-          // Pending server timestamps sort as "now" until they resolve.
-          createdAtMs: ts?.toMillis ? ts.toMillis() : Date.now(),
-        });
-      });
-      items.sort((a, b) => a.createdAtMs - b.createdAtMs);
-      onMessages(items);
-    },
-    (error) => {
-      console.error('World chat subscription failed:', error);
-      onError?.(new Error('Chat indisponível no momento. As regras do chat podem ainda não estar publicadas no Firebase.'));
-    },
+  return subscribeVercelSnapshot(
+    (snapshot) => onMessages(snapshot.chat || []),
+    onError
+      ? () => onError(new Error('Chat indisponível no momento. O banco da Vercel não respondeu.'))
+      : undefined,
   );
 }

@@ -202,7 +202,7 @@ export function CharacterSelectScreen({
             Seleção de Personagem
           </h2>
           <p className="text-xs text-stone-200 font-semibold">
-            {accountLabel} · {isOnline ? 'Salvo na Conta Firebase' : 'Salvo Localmente'}
+            {accountLabel} · {isOnline ? 'Salvo na Vercel' : 'Salvo Localmente'}
           </p>
         </div>
 
@@ -335,7 +335,7 @@ export function CharacterSelectScreen({
                 {personas.length > 0 && (
                   <section className="w-full">
                     <div className="flex items-center justify-between gap-2 mb-2">
-                      <span className="text-xs font-bold uppercase tracking-wider text-red-300">Modelos do Firebase</span>
+                      <span className="text-xs font-bold uppercase tracking-wider text-red-300">Modelos do Mundo</span>
                       <span className="text-[10px] text-stone-500">{personas.length} disponíveis</span>
                     </div>
                     <div className="grid grid-cols-2 gap-2 max-h-40 overflow-y-auto pr-1">

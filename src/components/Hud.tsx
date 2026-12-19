@@ -293,7 +293,7 @@ export function Hud({
                     Mundo Compartilhado
                   </span>
                   <span className={hud.isOnlineMode ? 'text-emerald-400' : 'text-amber-300'}>
-                    {hud.isOnlineMode ? 'Firebase Live' : 'Sessão Local'}
+                    {hud.isOnlineMode ? 'Vercel Live' : 'Sessão Local'}
                   </span>
                 </div>
 

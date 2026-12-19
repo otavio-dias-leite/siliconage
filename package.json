@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/game/*.test.ts src/game/alpha/*.test.ts src/game/federation/*.test.ts"
+    "test": "tsx --test src/game/*.test.ts src/game/alpha/*.test.ts src/game/federation/*.test.ts && node --test api/db.test.mjs"
   },
   "dependencies": {
     "@firebase/eslint-plugin-security-rules": "^0.0.2",

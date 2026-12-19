@@ -1,5 +1,4 @@
-import { collection, onSnapshot, type Unsubscribe } from 'firebase/firestore';
-import { db } from './FirebaseMultiplayer';
+import { subscribeVercelSnapshot, type Unsubscribe } from './FirebaseMultiplayer';
 import type { ArmorId, EyeTone, HairTone, HeldItemId } from './types';
 
 export interface FirebasePersonaPreset {
@@ -40,7 +39,7 @@ function normalizePersona(id: string, raw: Record<string, unknown>): FirebasePer
   return {
     id,
     name: pickString(data, ['name', 'nome', 'displayName', 'characterName', 'personagem'], 'Personagem'),
-    description: pickString(data, ['description', 'descricao', 'lore', 'classe', 'race', 'raca'], 'Modelo de personagem do Firebase'),
+    description: pickString(data, ['description', 'descricao', 'lore', 'classe', 'race', 'raca'], 'Modelo de personagem'),
     hairTone: enumValue(data.hairTone ?? data.hair ?? data.cabelo, hairValues, 'obsidian'),
     eyeTone: enumValue(data.eyeTone ?? data.eyes ?? data.olhos, eyeValues, 'crimson'),
     armorId: enumValue(data.armorId ?? data.armor ?? data.armadura, armorValues, 'none'),
@@ -48,16 +47,16 @@ function normalizePersona(id: string, raw: Record<string, unknown>): FirebasePer
   };
 }
 
-/** Live catalog of persona templates stored in the existing Firestore "personas" collection. */
+/** Live catalog of persona templates stored in the Vercel database. */
 export function subscribeFirebasePersonas(
   onPersonas: (personas: FirebasePersonaPreset[]) => void,
   onError?: (error: Error) => void,
 ): Unsubscribe {
-  return onSnapshot(
-    collection(db, 'personas'),
-    (snapshot) => onPersonas(snapshot.docs.map((item) => normalizePersona(item.id, item.data()))),
+  return subscribeVercelSnapshot(
+    (snapshot) => onPersonas((snapshot.personas || []).map((item) =>
+      normalizePersona(String(item.id || 'persona'), item))),
     (error) => {
-      console.error('Não foi possível carregar personas do Firebase:', error);
+      console.error('Não foi possível carregar personas da Vercel:', error);
       onError?.(error);
     },
   );

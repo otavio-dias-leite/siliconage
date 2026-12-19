@@ -119,7 +119,7 @@ export function characterSlotsLoadErrorMessage(error: unknown): string {
     || message.includes('Missing or insufficient permissions')
     || message.includes('PERMISSION_DENIED')
   ) {
-    return 'Não foi possível carregar os personagens da sua conta: o Firebase recusou a leitura. Seus personagens não foram apagados — toque em Tentar novamente.';
+    return 'Não foi possível carregar os personagens da sua conta: o banco da Vercel recusou a leitura. Seus personagens não foram apagados — toque em Tentar novamente.';
   }
   return 'Não foi possível carregar os personagens da sua conta. Verifique sua conexão e toque em Tentar novamente — seus personagens não foram apagados.';
 }

@@ -374,7 +374,18 @@ export default function App() {
     return () => unsub();
   }, [setPhase, reloadSlots]);
 
-  // Persona templates are read live from the existing Firestore collection and rendered with the game's layered character atlas.
+  // Surface Vercel database health without blocking play: saves also live in
+  // the local mirror and re-upload when the database answers again.
+  useEffect(() => {
+    const onDbStatus = (event: Event) => {
+      const detail = (event as CustomEvent<{ ok: boolean; message?: string }>).detail;
+      setSaveError(detail.ok ? null : (detail.message || 'Banco da Vercel indisponível agora.'));
+    };
+    window.addEventListener('siliconage:db-status', onDbStatus);
+    return () => window.removeEventListener('siliconage:db-status', onDbStatus);
+  }, []);
+
+  // Persona templates are read live from the Vercel database and rendered with the game's layered character atlas.
   useEffect(() => {
     if (!user) {
       setFirebasePersonas([]);
@@ -499,9 +510,17 @@ export default function App() {
   };
 
   const handleContinueGuest = async () => {
-    // Firebase Anonymous Auth gives each guest a real UID, so guests participate
-    // in the same Firestore presence/world subscriptions as registered players.
-    await signInAsGuest();
+    // Anonymous Auth gives each guest a real UID for the Vercel database.
+    // If that provider is disabled, fall back to a purely local guest so the
+    // game still opens instead of dead-ending on an auth error.
+    try {
+      await signInAsGuest();
+    } catch (error) {
+      console.warn('Anonymous guest unavailable, continuing as local guest:', error);
+      setGuestMode(true);
+      setSlots(loadLocalSlots());
+      setPhase('characters');
+    }
   };
 
   const handleCreateCharacter = async (
@@ -642,7 +661,7 @@ export default function App() {
     engineRef.current?.setMouseSensitivity(val);
   };
 
-  // Leaving a persona releases its Firestore lease before showing character selection.
+  // Leaving a persona releases its Vercel presence lease before showing character selection.
   const handleLeavePersona = async (destination: 'characters' | 'title' = 'characters') => {
     const slot = activeSlotRef.current;
     if (user && slot && !guestMode) {

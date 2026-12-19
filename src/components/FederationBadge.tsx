@@ -4,7 +4,7 @@ import { roomForRegion } from '../game/federation/protocol';
 
 /**
  * Fase 5: presença/movimento P2P federado. Quando há peers, o tráfego
- * vai navegador->navegador; Firebase fica só login/save/fallback.
+ * vai navegador->navegador; Google é só login e a Vercel é o banco/ponto de encontro.
  */
 export function FederationBadge({ region, characterId, characterName, x, z }: {
   region: string; characterId: string | null; characterName: string; x: number; z: number;
@@ -35,7 +35,7 @@ export function FederationBadge({ region, characterId, characterName, x, z }: {
 
   return (
     <div className="ink-panel fixed right-[2vmin] top-[9vmin] z-30 rounded px-2.5 py-1.5 text-[11px] font-bold text-red-200"
-      title="Multiplayer federado: processamento no navegador, Vercel só apresenta peers, Firebase só login/save">
+      title="Multiplayer federado: processamento no navegador, Vercel apresenta peers e guarda o banco, Google só login">
       {status}
     </div>
   );

@@ -1,7 +1,7 @@
 /**
  * Fase 5 Federada — ponto de encontro (rendezvous) na Vercel.
  * SÓ apresenta peers: heartbeat leve + caixa de sinalização WebRTC.
- * Não processa o jogo. Firebase fica com login/save/fallback.
+ * Não processa o jogo. Google fica só com login; o banco é /api/db na Vercel.
  *
  * Armazenamento: memória da instância (efêmero). Se KV_REST_API_URL +
  * KV_REST_API_TOKEN existirem (Upstash/Vercel KV), usa REST compartilhado.

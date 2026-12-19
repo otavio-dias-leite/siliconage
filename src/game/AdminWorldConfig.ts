@@ -1,5 +1,4 @@
-import { doc, getDoc, onSnapshot, serverTimestamp, setDoc, type Unsubscribe } from 'firebase/firestore';
-import { auth, db } from './FirebaseMultiplayer';
+import { auth, subscribeVercelSnapshot, vercelDb, type Unsubscribe } from './FirebaseMultiplayer';
 import type { WorldSpriteAsset } from './WorldContentSystem';
 
 export type AdminWorldConfig = {
@@ -10,7 +9,6 @@ export type AdminWorldConfig = {
   assets: WorldSpriteAsset[];
 };
 
-const configRef = doc(db, 'world_config', 'live');
 function assertAdmin() {
   const user = auth.currentUser;
   if (!user?.emailVerified || user.email?.toLowerCase() !== 'o.otavio.dias.leite@gmail.com') {
@@ -19,10 +17,10 @@ function assertAdmin() {
 }
 export async function loadAdminWorldConfig(): Promise<Partial<AdminWorldConfig>> {
   assertAdmin();
-  const snapshot = await getDoc(configRef);
-  return snapshot.exists() ? (snapshot.data().config as Partial<AdminWorldConfig>) : {};
+  const data = await vercelDb<{ snapshot: { worldConfig: Partial<AdminWorldConfig> } }>('world.snapshot');
+  return data.snapshot?.worldConfig || {};
 }
-const MAX_CONFIG_BYTES = 900_000; // stay safely under Firestore's 1 MiB document limit
+const MAX_CONFIG_BYTES = 900_000; // stay safely under the Vercel function payload limit
 
 /** Rejects a config that would corrupt the shared world before it is published. */
 export function validateAdminWorldConfig(config: AdminWorldConfig): void {
@@ -59,14 +57,13 @@ export function validateAdminWorldConfig(config: AdminWorldConfig): void {
 export async function saveAdminWorldConfig(config: AdminWorldConfig): Promise<void> {
   assertAdmin();
   validateAdminWorldConfig(config);
-  await setDoc(configRef, { config, updatedAt: serverTimestamp(), updatedBy: auth.currentUser!.uid });
+  await vercelDb('worldConfig.save', { config });
 }
 
-/** Every signed-in player receives the same published world content in real time. */
+/** Every signed-in player receives the same published world content from the Vercel database. */
 export function subscribeWorldConfig(onConfig: (config: Partial<AdminWorldConfig>) => void): Unsubscribe {
-  return onSnapshot(
-    configRef,
-    (snapshot) => onConfig(snapshot.exists() ? (snapshot.data().config as Partial<AdminWorldConfig>) : {}),
+  return subscribeVercelSnapshot(
+    (snapshot) => onConfig((snapshot.worldConfig || {}) as Partial<AdminWorldConfig>),
     (error) => console.error('World configuration subscription failed:', error),
   );
 }
