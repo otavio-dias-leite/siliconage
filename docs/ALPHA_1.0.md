@@ -53,8 +53,9 @@ Ver `docs/FEDERATION.md`.
 ## Pendências honestas
 - Banco Firestore atual com cota compartilhada de IA estourada: personagens
   podem não carregar em produção até reset/migração (decisão do Otávio).
-- Engine Alpha é fundação tipada+testada; render 3D ainda usa sistemas
-  legados (slimes/NPCs/chão) — ligar grid/criaturas/montaria ao Engine é o
-  próximo passo, sem quebrar login/chat/lease.
+- Criaturas/árvores elementais/montaria/survival ligados ao Engine
+  (`AlphaWorldSystem`): cavalo com sela da ferraria, fome+carne no HUD,
+  quest inata nos diálogos, infantil pequeno no mundo, blocos 4x4 do
+  criativo renderizados. Slimes/NPCs/chão legados seguem no render.
 - Assets legados a regenerar transparentes (lista no manifesto).
 - Builds sem assinatura; TURN não configurado (só STUN público).

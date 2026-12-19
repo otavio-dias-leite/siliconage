@@ -194,6 +194,9 @@ export interface NpcDefinition {
   name: string;
   title: string;
   role: NpcRole;
+  /** Alpha 1.0: classe/subclasse do personagem (quest inata). */
+  npcClass?: 'lojista' | 'mercenario' | 'aldeao' | 'guerreiro';
+  subclass?: 'ferreiro' | 'alquimista' | 'patrulheiro' | 'policial' | 'criminoso' | null;
   location: LocationId;
   x: number;
   z: number;
@@ -203,7 +206,7 @@ export interface NpcDefinition {
 }
 
 export interface ActivePrompt {
-  kind: 'portal' | 'npc' | 'beacon';
+  kind: 'portal' | 'npc' | 'beacon' | 'mount';
   id: string;
   label: string;
   sublabel: string;
@@ -265,4 +268,9 @@ export interface HudState {
   worldFeed: WorldActionEvent[];
   transitionFade: number;
   toastText: string | null;
+  /** Alpha 1.0 survival + montaria. */
+  hunger: number;
+  meat: number;
+  mounted: boolean;
+  ownedSaddle: boolean;
 }

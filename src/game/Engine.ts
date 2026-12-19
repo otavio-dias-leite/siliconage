@@ -36,6 +36,9 @@ import {
 } from './WorldRegions';
 import { createWorldTexturePack, type WorldTexturePack } from './WorldTextures';
 import { WorldContentSystem, type WorldSpriteAsset } from './WorldContentSystem';
+import { createAlphaWorldSystem, type AlphaWorldSystem } from './AlphaWorldSystem';
+import { tickSurvival, eatMeat } from './alpha/survival';
+import { SADDLE } from './alpha/entities';
 import type {
   ActivePrompt,
   ArmorId,
@@ -170,6 +173,7 @@ export class SiliconAgeEngine {
   private slimes: SlimeWorldSystem;
   private npcs: NpcWorldSystem;
   private worldContent: WorldContentSystem;
+  private alphaWorld: AlphaWorldSystem;
   private localActor: LayeredChibiActor;
   private remoteActors = new Map<string, RemoteActorEntry>();
   private audio = new MeadowAudio();
@@ -195,6 +199,12 @@ export class SiliconAgeEngine {
   };
   private ownedItems: HeldItemId[] = ['none', 'gothic_sword'];
   private ownedArmor = false;
+  // Alpha 1.0: survival, montaria e quests inatas
+  private hunger = 100;
+  private meat = 1;
+  private ownedSaddle = false;
+  private mounted = false;
+  private claimedInnateQuests = new Set<string>();
   private isOnlineMode = false;
 
   private quest: QuestState = {
@@ -370,6 +380,9 @@ export class SiliconAgeEngine {
     this.scene.add(this.npcs.root);
     this.worldContent = new WorldContentSystem();
     this.scene.add(this.worldContent.root);
+
+    this.alphaWorld = createAlphaWorldSystem(this.textures.contactShadow);
+    this.scene.add(this.alphaWorld.root);
 
     this.localActor = createLayeredChibiActor(this.textures.contactShadow);
     this.scene.add(this.localActor.group);
@@ -732,6 +745,19 @@ export class SiliconAgeEngine {
       this.ownedArmor = true;
     }
 
+    // Alpha 1.0: perfil da escola (infantil pequeno; cavaleiro já tem sela).
+    try {
+      const raw = slot.characterId
+        ? localStorage.getItem(`siliconage.alpha1.profile.${slot.characterId}`)
+        : null;
+      const profile = raw ? JSON.parse(raw) as { ageStage?: string; specializationId?: string } : null;
+      const scale = profile?.ageStage === 'infantil' ? 0.62 : 1;
+      this.localActor.group.scale.setScalar(scale);
+      if (profile?.specializationId === 'cavaleiro') this.ownedSaddle = true;
+    } catch { /* sem perfil Alpha: adulto */ }
+    this.mounted = false;
+    this.alphaWorld.setHorseSaddled(this.ownedSaddle);
+
     const region = REGIONS[slot.region] || REGIONS.meadow;
     this.currentRegion = region.id;
     this.activeNpcId = null;
@@ -804,7 +830,34 @@ export class SiliconAgeEngine {
       return;
     }
 
+    // Priority 2.5 (Alpha 1.0): montar/desmontar o cavalo com sela equipada
+    if (this.nearbyPrompt?.kind === 'mount') {
+      if (!this.ownedSaddle) {
+        this.showToast(`Você precisa de uma ${SADDLE.name} (${SADDLE.price} ouro na Ferraria da Hilda) para montar.`);
+        return;
+      }
+      this.mounted = !this.mounted;
+      this.alphaWorld.setHorseSaddled(true);
+      this.audio.playJump();
+      this.showToast(this.mounted ? 'Montado! Você comanda o cavalo (mais rápido). [E] desmonta.' : 'Você desmontou do cavalo.');
+      this.emitHud();
+      return;
+    }
+
     // Priority 3: Pulse the Shared Plaza Silicon Beacon (`Farol Silícico`) — impacts ALL online players!
+    if (this.location === 'overworld') {
+      const horse = this.alphaWorld.horsePosition();
+      if (Math.hypot(this.player.x - horse.x, this.player.z - horse.z) < 3.6) {
+        this.nearbyPrompt = {
+          kind: 'mount',
+          id: 'alpha_horse',
+          label: this.mounted ? 'Desmontar do cavalo' : this.ownedSaddle ? 'Equipar sela e montar' : 'Cavalo (precisa de sela)',
+          sublabel: this.ownedSaddle ? 'Sela equipada: monte e comande' : 'Compre a sela na Ferraria da Hilda',
+        };
+        return;
+      }
+    }
+
     if (isNearPlazaBeacon(this.player.x, this.player.z, this.location)) {
       this.activatePlazaBeacon();
     }
@@ -990,6 +1043,76 @@ export class SiliconAgeEngine {
       this.onProgressChange?.(this.getCurrentCharacterSnapshot());
       this.emitHud();
     }
+  }
+
+  /** Alpha 1.0: comer carne do bolso (survival). */
+  public eatMeatFromPocket() {
+    const result = eatMeat({ hunger: this.hunger, hp: this.hp, maxHp: this.maxHp }, this.meat);
+    if (!result.ate) {
+      this.showToast('Sem carne no bolso. Derrote criaturas para dropar carne.');
+      return;
+    }
+    this.hunger = result.state.hunger;
+    this.hp = result.state.hp;
+    this.meat = result.meatCount;
+    this.audio.playJump();
+    this.showToast('Você comeu carne: fome restaurada (+10 HP).');
+    this.emitHud();
+  }
+
+  /** Alpha 1.0: comprar a sela (equipamento que habilita montaria). */
+  public buySaddle() {
+    if (this.ownedSaddle) {
+      this.showToast('Você já tem uma sela. Equipe no cavalo com [E].');
+      return;
+    }
+    if (this.gold < SADDLE.price) {
+      this.showToast(`Ouro insuficiente: a sela custa ${SADDLE.price}.`);
+      return;
+    }
+    this.gold -= SADDLE.price;
+    this.ownedSaddle = true;
+    this.audio.playJump();
+    this.showToast('Sela comprada! Vá ao cavalo na pradaria e aperte [E] para montar.');
+    this.onProgressChange?.(this.getCurrentCharacterSnapshot());
+    this.emitHud();
+  }
+
+  /** Alpha 1.0: quest inata do personagem (mercenário, ferreiro, alquimista...). */
+  public claimInnateQuest(npcId: string) {
+    if (this.claimedInnateQuests.has(npcId)) {
+      this.showToast('Quest inata já concluída com este personagem.');
+      return;
+    }
+    if (npcId === 'vargas_village') {
+      if (this.gold < 50) {
+        this.showToast('Ouro insuficiente: contratar o mercenário custa 50.');
+        return;
+      }
+      this.gold -= 50;
+      this.hp = this.maxHp;
+      this.claimedInnateQuests.add(npcId);
+      this.showToast('Vargas contratado (contratado para amigo): ele te protege e curou você.');
+    } else if (npcId === 'hilda_smith') {
+      this.claimedInnateQuests.add(npcId);
+      if (!this.ownedItems.includes('forge_hammer')) this.ownedItems = [...this.ownedItems, 'forge_hammer'];
+      this.ownedArmor = true;
+      this.appearance = { ...this.appearance, armorId: 'gothic_plate', weaponId: 'forge_hammer' };
+      this.showToast('Hilda (lojista ferreira) te deu Martelo de Forja + Armadura Gótica!');
+    } else if (npcId === 'orin_alchemist') {
+      this.claimedInnateQuests.add(npcId);
+      if (!this.ownedItems.includes('health_potion')) this.ownedItems = [...this.ownedItems, 'health_potion'];
+      this.showToast('Orin (alquimista) te deu uma Poção de Vida!');
+    } else if (npcId === 'bram_tavern') {
+      this.claimedInnateQuests.add(npcId);
+      this.meat += 2;
+      this.showToast('Bram (lojista) te deu 2 carnes para a viagem!');
+    } else {
+      return;
+    }
+    this.audio.playJump();
+    this.onProgressChange?.(this.getCurrentCharacterSnapshot());
+    this.emitHud();
   }
 
   public setEquipment(armorId: ArmorId, weaponId: HeldItemId) {
@@ -1398,6 +1521,10 @@ export class SiliconAgeEngine {
       worldFeed: this.worldFeed,
       transitionFade: this.transitionFade,
       toastText: this.toastText,
+      hunger: Math.round(this.hunger),
+      meat: this.meat,
+      mounted: this.mounted,
+      ownedSaddle: this.ownedSaddle,
     });
   }
 
@@ -1572,6 +1699,19 @@ export class SiliconAgeEngine {
 
         const events = stepPlayerPhysics(this.player, input, this.cameraYaw, dt, this.location);
 
+        // Alpha 1.0 survival: fome drena; zerada, drena a vida.
+        const survival = tickSurvival(
+          { hunger: this.hunger, hp: this.hp, maxHp: this.maxHp }, dt,
+        );
+        this.hunger = survival.hunger;
+        this.hp = survival.hp;
+        // Alpha 1.0 montaria: cavalo comandado anda mais rápido.
+        if (this.mounted && (input.moveX !== 0 || input.moveZ !== 0) && this.location === 'overworld') {
+          const boost = (input.sprint ? 7.5 : 4.5) * dt;
+          this.player.x += Math.sin(this.player.facingAngle) * boost;
+          this.player.z += Math.cos(this.player.facingAngle) * boost;
+        }
+
         if (events.wrapDx !== 0 || events.wrapDz !== 0) {
           this.camLookTarget.x += events.wrapDx;
           this.camLookTarget.z += events.wrapDz;
@@ -1676,6 +1816,8 @@ export class SiliconAgeEngine {
               }
               if (combat.defeated > 0) {
                 this.slimesDefeated += combat.defeated;
+                this.meat += combat.defeated; // Alpha 1.0: criatura dropa carne p/ survival
+                this.showToast(`Drop: +${combat.defeated} carne e gelatina de slime (bolso).`);
                 this.gold += combat.defeated * 15;
                 this.xp += combat.defeated * 35;
                 if (this.quest.accepted && !this.quest.completed) {
@@ -1804,6 +1946,7 @@ export class SiliconAgeEngine {
         if (this.location === 'overworld') {
           this.slimes.update(dt, this.elapsed, this.camera);
         }
+        this.alphaWorld.update(dt, this.elapsed, this.camera, this.location, this.player, this.mounted);
         this.npcs.update(this.elapsed, this.camera, this.location);
         this.updateRemoteActors(dt);
         this.updateProximityPrompts();
@@ -1866,6 +2009,7 @@ export class SiliconAgeEngine {
     this.localActor.dispose();
     this.npcs.dispose();
     this.worldContent.dispose();
+    this.alphaWorld.dispose();
     this.slimes.dispose();
     this.world.dispose();
     this.textures.dispose();

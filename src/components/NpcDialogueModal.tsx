@@ -18,6 +18,7 @@ import {
   loadSharedLayeredAtlas,
 } from '../game/LayeredChibiActor';
 import { WORLD_NPCS } from '../game/WorldRegions';
+import { innateQuestFor, SADDLE } from '../game/alpha/entities';
 import type { HeldItemId, NpcDefinition, QuestState } from '../game/types';
 
 interface NpcDialogueModalProps {
@@ -37,6 +38,9 @@ interface NpcDialogueModalProps {
   onPayTavernWorldRound: () => void;
   onAcceptOrClaimQuest: () => void;
   onOpenWorldMap: () => void;
+  ownedSaddle?: boolean;
+  onBuySaddle?: () => void;
+  onClaimInnateQuest?: (npcId: string) => void;
 }
 
 function NpcPortraitCanvas({ npc }: { npc: NpcDefinition }) {
@@ -84,6 +88,9 @@ export function NpcDialogueModal({
   onPayTavernWorldRound,
   onAcceptOrClaimQuest,
   onOpenWorldMap,
+  ownedSaddle = false,
+  onBuySaddle,
+  onClaimInnateQuest,
 }: NpcDialogueModalProps) {
   if (!npcId) return null;
   const npc = WORLD_NPCS.find((n) => n.id === npcId);
@@ -177,6 +184,31 @@ export function NpcDialogueModal({
             </div>
           </div>
         </div>
+
+        {/* Alpha 1.0: classe/subclasse + quest inata + sela */}
+        {npc.npcClass && (
+          <div className="mt-4 rounded-lg border-2 border-red-900 bg-black/50 p-3 space-y-2">
+            <p className="text-[11px] font-extrabold uppercase tracking-wider text-red-300">
+              {npc.npcClass}{npc.subclass ? ` · ${npc.subclass}` : ''} — quest inata
+            </p>
+            <p className="text-xs text-stone-200">
+              <strong>{innateQuestFor(npc.npcClass, npc.subclass ?? null).title}:</strong>{' '}
+              {innateQuestFor(npc.npcClass, npc.subclass ?? null).description}
+            </p>
+            <button type="button" onClick={() => onClaimInnateQuest?.(npc.id)}
+              className="ink-cta w-full cursor-pointer px-3 py-2 rounded text-xs font-extrabold uppercase text-white">
+              {innateQuestFor(npc.npcClass, npc.subclass ?? null).costGold > 0
+                ? `Aceitar (${innateQuestFor(npc.npcClass, npc.subclass ?? null).costGold} ouro)`
+                : 'Aceitar quest inata'}
+            </button>
+            {npc.role === 'blacksmith' && (
+              <button type="button" onClick={onBuySaddle} disabled={ownedSaddle || gold < SADDLE.price}
+                className="ink-button w-full cursor-pointer px-3 py-2 rounded text-xs font-extrabold uppercase text-amber-200 disabled:opacity-50">
+                {ownedSaddle ? 'Sela já comprada — monte no cavalo [E]' : `Comprar ${SADDLE.name} (${SADDLE.price} ouro) — montar no cavalo`}
+              </button>
+            )}
+          </div>
+        )}
 
         {/* Role-Specific Actions */}
         <div className="mt-4 pt-4 border-t border-stone-700 space-y-2.5">

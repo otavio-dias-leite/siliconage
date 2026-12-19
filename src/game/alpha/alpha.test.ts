@@ -100,3 +100,16 @@ test('player nasce infantil na escola com itens da especialização', () => {
     school: 'magos', facultyId: 'lamina', specializationId: 'cavaleiro',
   }));
 });
+
+import { tickSurvival, eatMeat } from './survival';
+test('survival: fome drena, zera drena vida, carne restaura', () => {
+  const s0 = { hunger: 10, hp: 50, maxHp: 100 };
+  const s1 = tickSurvival(s0, 100);
+  assert.equal(s1.hunger, 0);
+  assert.ok(s1.hp < 50);
+  const ate = eatMeat(s1, 1);
+  assert.equal(ate.ate, true);
+  assert.ok(ate.state.hunger > 0);
+  assert.equal(eatMeat(s1, 0).ate, false);
+  assert.equal(tickSurvival(s0, 100, 'robotico').hunger, 10);
+});

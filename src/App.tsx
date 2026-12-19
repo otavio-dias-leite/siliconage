@@ -135,6 +135,10 @@ const INITIAL_HUD: HudState = {
   worldFeed: [],
   transitionFade: 0,
   toastText: null,
+  hunger: 100,
+  meat: 1,
+  mounted: false,
+  ownedSaddle: false,
 };
 
 export default function App() {
@@ -762,6 +766,7 @@ export default function App() {
             onTouchJump={(p) => engineRef.current?.triggerTouchJump(p)}
             onTouchDash={() => engineRef.current?.triggerTouchDash()}
             onTouchAttack={() => engineRef.current?.triggerTouchAttack()}
+            onEatMeat={() => engineRef.current?.eatMeatFromPocket()}
           />
           <FederationBadge region={hud.region} characterId={activeSlot?.characterId ?? null}
             characterName={hud.characterName} x={hud.playerX} z={hud.playerZ} />
@@ -788,6 +793,9 @@ export default function App() {
             onDrinkTavernMead={() => engineRef.current?.drinkTavernMead()}
             onPayTavernWorldRound={() => engineRef.current?.payTavernWorldRound()}
             onAcceptOrClaimQuest={() => engineRef.current?.acceptOrClaimQuest()}
+            ownedSaddle={hud.ownedSaddle}
+            onBuySaddle={() => engineRef.current?.buySaddle()}
+            onClaimInnateQuest={(npcId) => engineRef.current?.claimInnateQuest(npcId)}
             onOpenWorldMap={() => setPhase('worldmap')}
           />
         </>

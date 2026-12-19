@@ -47,6 +47,7 @@ interface HudProps {
   onTouchJump: (pressed: boolean) => void;
   onTouchDash: () => void;
   onTouchAttack: () => void;
+  onEatMeat?: () => void;
 }
 
 function PortraitBadge({ appearance }: { appearance: CharacterAppearance }) {
@@ -101,6 +102,7 @@ export function Hud({
   onTouchJump,
   onTouchDash,
   onTouchAttack,
+  onEatMeat,
 }: HudProps) {
   const [rosterOpen, setRosterOpen] = useState(false);
 
@@ -151,6 +153,20 @@ export function Hud({
                   />
                 </div>
                 <span className="text-[10px] text-rose-200 font-tabular">{hud.hp}</span>
+              </div>
+
+              {/* Alpha 1.0 survival: fome + carne no bolso */}
+              <div className="mt-1 flex items-center gap-1.5">
+                <span className="text-[10px] font-bold text-red-300 shrink-0">Fome</span>
+                <div className="h-1.5 flex-1 rounded bg-stone-800 overflow-hidden">
+                  <div className="h-full bg-red-500 transition-all duration-200" style={{ width: `${hud.hunger}%` }} />
+                </div>
+                <button type="button" onClick={onEatMeat} disabled={hud.meat <= 0}
+                  className="ink-button cursor-pointer px-1.5 py-0.5 rounded text-[10px] font-extrabold text-red-100 disabled:opacity-40 shrink-0"
+                  aria-label="Comer carne do bolso">
+                  Carne ×{hud.meat}
+                </button>
+                {hud.mounted && <span className="text-[10px] font-extrabold text-amber-300 shrink-0">Montado</span>}
               </div>
 
               {/* XP Bar */}
@@ -367,7 +383,9 @@ export function Hud({
                 <span className="px-1.5 py-0.5 rounded bg-stone-950/90 border border-amber-300 text-amber-300 text-[11px]">
                   E
                 </span>
-                {hud.nearbyPrompt.kind === 'portal' ? (
+                {hud.nearbyPrompt.kind === 'mount' ? (
+                  <Sparkles className="w-4 h-4 text-amber-200" />
+                ) : hud.nearbyPrompt.kind === 'portal' ? (
                   <DoorOpen className="w-4 h-4 text-amber-200" />
                 ) : hud.nearbyPrompt.kind === 'beacon' ? (
                   <Sparkles className="w-4 h-4 text-cyan-200" />
